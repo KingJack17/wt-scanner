@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
+from context import lens_for, symbol_ctx
+
 EPOCH = pd.Timestamp("1970-01-01")
 
 
@@ -58,7 +60,7 @@ FRAMES = {"daily": ("daily", "short"), "weekly": ("weekly", "long"), "4h": ("h4"
 
 
 def export_market_tf(market: str, tf: str, universe: dict, lists: dict, cfg: dict,
-                     watch=([], []), live: bool = False):
+                     watch=([], []), live: bool = False, profiles: dict | None = None):
     frame, horizon = FRAMES[tf]
     intra = tf == "4h"
     ddir = cfg["data_dir"]
@@ -80,9 +82,22 @@ def export_market_tf(market: str, tf: str, universe: dict, lists: dict, cfg: dic
     out_lists["watch"] = [{"s": s, "tv": universe[s]["tv"], "c": _r(float(universe[s][frame]["close"].iloc[-1]))}
                           for s in wfound if universe.get(s, {}).get(frame) is not None and len(universe[s][frame])]
     syms |= {r["s"] for r in out_lists["watch"]}
+    ctx = {}
+    profiles = profiles or {}
     for s in syms:
         df = universe[s][frame]
         bars[s] = _pack(df, nc, intra)
+        try:
+            cx = symbol_ctx(df, tf, cfg)
+        except Exception:
+            cx = {}
+        p = profiles.get(s) or {}
+        if p.get("sec"):
+            cx["sec"] = p["sec"]
+        if market != "crypto":
+            cx["er"] = p.get("er")            # None = bilinmiyor
+            cx["erk"] = bool(p.get("er_t"))   # bilgi hiç çekildi mi
+        ctx[s] = cx
         with open(os.path.join(bars_dir, _safe(s) + ".json"), "w") as f:
             json.dump(_pack(df, nchart, intra), f, separators=(",", ":"))
 
@@ -91,6 +106,7 @@ def export_market_tf(market: str, tf: str, universe: dict, lists: dict, cfg: dic
         "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "universe_size": len(universe), "wt": cfg["wavetrend"],
         "lists": out_lists, "bars": bars, "watch_missing": wmissing, "live": bool(live),
+        "ctx": ctx, "trend_len": list(lens_for(cfg, tf)),
     }
     with open(os.path.join(ddir, f"{market}_{tf}.json"), "w") as f:
         json.dump(payload, f, separators=(",", ":"))
@@ -106,6 +122,8 @@ def _update_meta(market, tf, payload, cfg):
         meta = {"markets": {}}
     meta["wt"] = cfg["wavetrend"]
     meta["breakout_defaults"] = cfg["breakout"]
+    meta["risk_defaults"] = {**(cfg.get("risk") or {}),
+                             "warn_days": (cfg.get("profiles") or {}).get("warn_days", 7)}
     meta["updated"] = payload["generated"]
     m = meta["markets"].setdefault(market, {})
     m[tf] = {
@@ -119,5 +137,39 @@ def _update_meta(market, tf, payload, cfg):
             meta["watch"] = json.load(f)
     except Exception:
         meta.setdefault("watch", {})
+    with open(path, "w") as f:
+        json.dump(meta, f, indent=1)
+
+
+def _load_meta(cfg):
+    path = os.path.join(cfg["data_dir"], "meta.json")
+    try:
+        with open(path) as f:
+            return path, json.load(f)
+    except Exception:
+        return path, {"markets": {}}
+
+
+def update_regime(market: str, reg: dict, cfg: dict):
+    """Genel piyasa durumunu meta.json'a yaz, günlük geçmişi tut."""
+    path, meta = _load_meta(cfg)
+    m = meta.setdefault("markets", {}).setdefault(market, {})
+    old = m.get("regime") or {}
+    hist = [h for h in old.get("hist", []) if h.get("d") != reg.get("date")]
+    hist.append({"d": reg.get("date"), "p50": reg.get("p50"), "p200": reg.get("p200"), "s": reg.get("state")})
+    reg["hist"] = hist[-int((cfg.get("regime") or {}).get("history", 120)):]
+    m["regime"] = reg
+    with open(path, "w") as f:
+        json.dump(meta, f, indent=1)
+
+
+def write_perf(market: str, perf: dict, cfg: dict):
+    payload = {"market": market, "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+               "breakout": cfg["breakout"], "wt": cfg["wavetrend"], "tf": perf}
+    with open(os.path.join(cfg["data_dir"], f"perf_{market}.json"), "w") as f:
+        json.dump(payload, f, separators=(",", ":"))
+    path, meta = _load_meta(cfg)
+    meta.setdefault("markets", {}).setdefault(market, {})["perf"] = {
+        "generated": payload["generated"], "tfs": sorted(perf)}
     with open(path, "w") as f:
         json.dump(meta, f, indent=1)

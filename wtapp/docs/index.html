@@ -147,7 +147,7 @@ main { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 12
 .sub { display: grid; gap: 8px; }
 .sub:empty { display: none; }
 .subrow { display: flex; gap: 8px; align-items: center; }
-.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: grid; grid-template-columns: repeat(3, 1fr);
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: grid; grid-template-columns: repeat(4, 1fr);
   background: rgba(13,17,22,.96); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
   border-top: 1px solid var(--line); padding: 6px 8px calc(env(safe-area-inset-bottom) + 6px); }
 .tabbar button { border: 0; background: none; color: var(--muted); display: grid; justify-items: center; gap: 3px; font-size: 11.5px; font-weight: 500; padding: 4px 0; position: relative; }
@@ -186,6 +186,47 @@ main { padding-bottom: calc(env(safe-area-inset-bottom) + 86px); }
 #ohlc b { color: var(--text); font-weight: 500; }
 #ohlc .up { color: var(--bull); } #ohlc .dn { color: var(--bear); }
 .fab { display: none; }
+
+/* v5: risk filtreleri, piyasa durumu, performans */
+.tag.ok { color: var(--bull); border-color: rgba(38,176,122,.35); }
+.tag.warn { color: #f0a35e; border-color: rgba(240,163,94,.5); background: rgba(240,163,94,.08); }
+.tag.sector { color: var(--muted); font-weight: 500; }
+.pen { color: #f0a35e; }
+.warnbox { background: rgba(240,163,94,.08); border: 1px solid rgba(240,163,94,.4); border-radius: var(--r); padding: 9px 11px; font-size: 13px; line-height: 1.45; color: var(--text); }
+.warnbox b { color: #f0a35e; }
+.regime { border: 1px solid var(--line); border-left: 4px solid var(--muted); background: var(--surface); border-radius: var(--r); padding: 10px 12px; display: grid; gap: 5px; }
+.regime.on { border-left-color: var(--bull); } .regime.mid { border-left-color: var(--accent); }
+.regime.weak { border-left-color: #f0a35e; } .regime.off { border-left-color: var(--bear); }
+.regime .rg1 { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+.regime .rg1 b { font-size: 15px; text-transform: none; letter-spacing: 0; color: var(--text); }
+.regime.on .rg1 b { color: var(--bull); } .regime.mid .rg1 b { color: var(--accent); }
+.regime.weak .rg1 b { color: #f0a35e; } .regime.off .rg1 b { color: var(--bear); }
+.regime .rgd { margin-left: auto; text-transform: none; letter-spacing: 0; font-family: var(--font-num); }
+.regime .rg2 { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+.regime .rg2 b { color: var(--text); font-weight: 500; }
+.regime .rg3 { font-size: 12.5px; line-height: 1.45; }
+.mix { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; display: grid; gap: 8px; }
+.mixhd { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+.mixbar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; gap: 2px; }
+.mixbar i { display: block; min-width: 4px; }
+.mixlg { display: flex; flex-wrap: wrap; gap: 5px 12px; font-size: 12.5px; color: var(--muted); }
+.mixlg span { display: inline-flex; align-items: center; gap: 5px; }
+.mixlg b { color: var(--text); font-family: var(--font-num); font-weight: 500; }
+.chiplbl { flex: none; font-size: 12.5px; color: var(--muted); align-self: center; margin-right: 2px; }
+.ptable { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); overflow-x: auto; min-height: fit-content; }
+.ptable table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ptable th, .ptable td { padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.ptable thead th { font-size: 11.5px; color: var(--muted); font-weight: 500; }
+.ptable tbody th { text-align: left; font-weight: 500; white-space: normal; min-width: 112px; }
+.ptable tr:last-child th, .ptable tr:last-child td { border-bottom: 0; }
+.ptable tr.tot th, .ptable tr.tot td { background: var(--raise); }
+.pos { color: var(--bull); } .neg { color: var(--bear); } .mut { color: var(--muted); }
+.ins { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13.5px; line-height: 1.45; }
+.prow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.prow:last-child { border-bottom: 0; }
+.prow .res { margin-left: auto; display: flex; gap: 10px; font-size: 12.5px; }
+.cinfo { color: var(--text); }
+.pwrap { min-width: 0; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 @media (min-width: 720px) { main, .form { max-width: 720px; width: 100%; margin: 0 auto; } .fab { max-width: 688px; margin: 0 auto; } }
 </style>
@@ -211,6 +252,7 @@ main { padding-bottom: calc(env(safe-area-inset-bottom) + 86px); }
   <nav class="tabbar" id="tabbar" aria-label="Bölümler">
     <button data-v="signals"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 17l5-5 4 4 8-9"/><path d="M15 7h5v5"/></svg><span>Sinyaller</span><i class="badge" id="tbNew"></i></button>
     <button data-v="lists"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>WT Listeleri</span></button>
+    <button data-v="perf"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Performans</span></button>
     <button data-v="watch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg><span>İzleme</span></button>
   </nav>
 </div>
@@ -235,7 +277,7 @@ main { padding-bottom: calc(env(safe-area-inset-bottom) + 86px); }
 
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="lw.js"></script>
-<script src="ind.js?v=4"></script>
-<script src="app.js?v=4"></script>
+<script src="ind.js?v=5"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>

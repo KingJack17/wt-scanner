@@ -1,4 +1,4 @@
-/* WT Tarayıcı – web uygulaması (v4)
+/* WT Tarayıcı – web uygulaması (v5: trend filtresi, piyasa durumu, bilanço, sektör, stop, performans)
  * Aşama 1 (WT alpha listeleri) sunucuda (GitHub Actions) hesaplanır.
  * Aşama 2 (kırılım), puanlama ve izleme listesi burada, seçtiğin göstergelerle hesaplanır.
  */
@@ -15,6 +15,8 @@ const DEFAULTS = {
   rsi: { role: "confirm", len: 14, mode: "cross" },   // confirm | require | off
   lookback: 2, rsiLookback: 3,
   obBull: false, osBear: false,
+  // risk filtreleri: label = sadece etiket, penalize = puan düşür, hide = gizle
+  risk: { trend: "penalize", regime: true, earnDays: 7, earn: "penalize", atrMult: 2 },
 };
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
@@ -32,7 +34,8 @@ function mergeDeep(base, over) {
 let CFG = mergeDeep(DEFAULTS, store.get("wt_cfg", {}));
 const UI = Object.assign({
   market: "us", tab: "signals",
-  sigTf: "daily", sigDir: "BULL", fNew: false, fStrong: false,   // sinyaller
+  sigTf: "daily", sigDir: "BULL", fNew: false, fStrong: false, fTrend: false,   // sinyaller
+  perfTf: "daily", perfDir: "BULL", perfH: "20",                 // performans
   listTf: "daily", listSide: "oversold", listStatus: "all", wtxOnly: false, deep: false,   // listeler
   watchTf: "daily",                                         // izleme
 }, store.get("wt_ui4", {}));
@@ -86,6 +89,38 @@ function scoreOf(sg, row, age) {
   if (row && row.st) s += row.st === "active" ? 4 : -Math.min(4, row.bse || 0);
   return Math.max(0, Math.min(100, Math.round(s)));
 }
+// ------------------------------------------------------------ bağlam: trend, bilanço, sektör, stop, piyasa
+const SECTOR_TR = {
+  "Technology": "Teknoloji", "Healthcare": "Sağlık", "Financial Services": "Finans", "Consumer Cyclical": "Döngüsel tüketim",
+  "Consumer Defensive": "Temel tüketim", "Industrials": "Sanayi", "Energy": "Enerji", "Utilities": "Kamu hizmetleri",
+  "Real Estate": "Gayrimenkul", "Basic Materials": "Hammadde", "Communication Services": "İletişim",
+};
+const secName = s => s ? (SECTOR_TR[s] || s) : null;
+const trendName = (tf, ds) => { const ll = ((ds && ds.trend_len) || [50, 200])[1]; return `${ll}${tf === "weekly" ? "H" : tf === "4h" ? " bar" : "G"}`; };
+const shortName = (tf, ds) => { const ls = ((ds && ds.trend_len) || [50, 200])[0]; return `${ls}${tf === "weekly" ? "H" : tf === "4h" ? " bar" : "G"}`; };
+const ctxOf = (ds, s) => (ds && ds.ctx && ds.ctx[s]) || {};
+const todayUTC = () => { const d = new Date(); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()); };
+const daysTo = iso => iso ? Math.round((Date.parse(iso + "T00:00:00Z") - todayUTC()) / 864e5) : null;
+const fmtDay = iso => new Date(iso + "T00:00:00Z").toLocaleDateString("tr-TR", { timeZone: "UTC", day: "numeric", month: "short" });
+const pct = (v, d = 1) => { if (v == null || isNaN(v)) return "–"; const a = Math.abs(v).toFixed(d), z = +a === 0;
+  return `${z ? "" : v > 0 ? "+" : "−"}%${a.replace(".", ",")}`; };
+const regimeOf = m => (META && META.markets && META.markets[m] && META.markets[m].regime) || null;
+/** Sinyal kartının ihtiyaç duyduğu risk bilgileri */
+function riskOf(ds, row, dir, m) {
+  const cx = ctxOf(ds, row.s), t = cx.t || [];
+  const above = t[0];
+  const trend = above == null ? null : (above === 1) === (dir === "BULL") ? "with" : "against";
+  const ed = m === "crypto" ? null : daysTo(cx.er);
+  const earnSoon = ed != null && ed >= 0 && +CFG.risk.earnDays > 0 && ed <= +CFG.risk.earnDays;
+  const rg = regimeOf(m), st = rg && rg.state;
+  const mktAgainst = !!st && (dir === "BULL" ? (st === "risk_off" || st === "weak") : st === "risk_on");
+  let stop = null;
+  if (cx.a && row.c) {
+    const px = dir === "BULL" ? row.c - CFG.risk.atrMult * cx.a : row.c + CFG.risk.atrMult * cx.a;
+    if (px > 0) stop = { px, pct: (px / row.c - 1) * 100 };
+  }
+  return { cx, trend, dist: t[1], cross: t[4], crossAgo: t[5], ed, earnSoon, mktAgainst, stop, sec: secName(cx.sec), hi: cx.hi };
+}
 const SIG = {};         // "us_daily" → sinyal listesi
 let cfgVersion = 0;
 function signalsFor(m, tf) {
@@ -93,6 +128,7 @@ function signalsFor(m, tf) {
   if (!ds) return [];
   if (SIG[k] && SIG[k].v === cfgVersion) return SIG[k].list;
   const list = [];
+  const RK = CFG.risk;
   for (const side of ["oversold", "overbought"]) {
     for (const row of ds.lists[side]) {
       const b = ds.bars[row.s]; if (!b || b.c.length < 30) continue;
@@ -102,7 +138,16 @@ function signalsFor(m, tf) {
         const sg = R.signalAt(R.L - 1, dir);
         if (!sg) continue;
         const age = ageOf(R, dir);
-        list.push({ m, tf, row, side, dir, ...sg, age, score: scoreOf(sg, row, age), rsi: R.rsi[R.L - 1], live: !!ds.live });
+        const rk = riskOf(ds, row, dir, m);
+        if (RK.trend === "hide" && rk.trend === "against") continue;
+        if (RK.earn === "hide" && rk.earnSoon) continue;
+        let score = scoreOf(sg, row, age);
+        const why = [];
+        if (RK.trend === "penalize" && rk.trend === "against") { score -= 15; why.push("trend tersine −15"); }
+        if (RK.earn === "penalize" && rk.earnSoon) { score -= 10; why.push("bilanço yakın −10"); }
+        if (RK.regime && rk.mktAgainst) { score -= 10; why.push("piyasa ters −10"); }
+        score = Math.max(0, Math.min(100, score));
+        list.push({ m, tf, row, side, dir, ...sg, age, score, why, rk, rsi: R.rsi[R.L - 1], live: !!ds.live });
       }
     }
   }
@@ -136,11 +181,43 @@ function fmtWhen(iso) {
 function updateHeader() {
   const mm = META && META.markets && META.markets[UI.market];
   if (window.DEMO) { $("#upd").textContent = "Demo verisi · gerçek tarama değil"; return; }
-  if (!mm) { $("#upd").textContent = "Bu piyasa henüz taranmadı"; return; }
-  const last = Object.values(mm).map(x => x.generated).sort().pop();
+  if (!mm || !tfsOf(UI.market).length) { $("#upd").textContent = "Bu piyasa henüz taranmadı"; return; }
+  const last = TF_ORDER.filter(tf => mm[tf]).map(tf => mm[tf].generated).sort().pop();
   const live = mm["4h"] && mm["4h"].live ? " · 4S son bar canlı" : "";
   const n = (mm.daily || mm["4h"] || {}).universe_size;
   $("#upd").textContent = `Son tarama ${fmtWhen(last)}${n ? ` · ${n} sembol` : ""}${live}`;
+}
+
+// ------------------------------------------------------------ piyasa durumu bandı
+const REGIME_TXT = {
+  risk_on: ["Yükseliş", "on", "Endeksler uzun ortalamanın üstünde ve hisselerin çoğu yükseliş trendinde."],
+  mixed: ["Karışık", "mid", "Endeksler ve hisseler farklı yönleri gösteriyor. Sinyallerde seçici ol."],
+  weak: ["Zayıf", "weak", "Endeksler uzun ortalamanın altında. Yükseliş sinyalleri bu ortamda daha sık başarısız olur."],
+  risk_off: ["Riskten kaçış", "off", "Endeksler uzun ortalamanın altında ve hisselerin çoğu düşüş trendinde. Yükseliş sinyalleri bu ortamda daha sık başarısız olur."],
+};
+function regimeHTML(m, dir) {
+  const rg = regimeOf(m);
+  if (!rg || !rg.state || rg.state === "unknown") return "";
+  const [lbl, cls, txt] = REGIME_TXT[rg.state] || ["?", "", ""];
+  const [ls, ll] = rg.lens || [50, 200];
+  const b = (rg.bench || []).map(x => `<b>${esc(x.name)}</b> ${ll}G ${x.above ? "üstünde" : "altında"} (${pct(x.dist)}, ${x.days} gündür)`);
+  const who = m === "crypto" ? "pariteler" : "hisseler";
+  let br = "";
+  if (rg.p50 != null) {
+    const h = rg.hist || [], old = h.length > 5 ? h[h.length - 6] : null;
+    br = `${ls}G ortalamanın üstündeki ${who}: <b>%${Math.round(rg.p50)}</b>${old && old.p50 != null ? ` (5 gün önce %${Math.round(old.p50)})` : ""} · ${ll}G üstündeki: <b>%${Math.round(rg.p200 ?? 0)}</b>`;
+  }
+  const pen = CFG.risk.regime && dir && ((dir === "BULL" && (rg.state === "risk_off" || rg.state === "weak")) || (dir === "BEAR" && rg.state === "risk_on"))
+    ? ` ${dir === "BULL" ? "Yükseliş" : "Düşüş"} sinyallerinin puanı 10 düşürüldü.` : "";
+  return `<div class="regime ${cls}"><div class="rg1"><span>Piyasa durumu</span><b>${lbl}</b>${rg.date ? `<span class="rgd">${esc(fmtDay(rg.date))}</span>` : ""}</div>
+    <div class="rg2">${[...b, br].filter(Boolean).join(" · ")}</div><div class="rg3">${txt}${pen}</div></div>`;
+}
+/** Sektör dağılımı: [[sektör, adet], ...] ve en büyük payın uyarısı */
+function sectorMix(syms, ds) {
+  const cnt = {}; let known = 0;
+  for (const s of syms) { const sc = secName(ctxOf(ds, s).sec); if (!sc) continue; known++; cnt[sc] = (cnt[sc] || 0) + 1; }
+  const arr = Object.entries(cnt).sort((a, b) => b[1] - a[1]);
+  return { arr, known, top: arr[0] ? { name: arr[0][0], n: arr[0][1], share: arr[0][1] / known } : null };
 }
 
 // ------------------------------------------------------------ alt başlık (sekmeye göre)
@@ -155,7 +232,7 @@ function renderSub() {
          <div class="seg"><button data-k="sigDir" data-v="BULL" class="${UI.sigDir === "BULL" ? "on" : ""}">▲ Yükseliş${n("BULL")}</button><button data-k="sigDir" data-v="BEAR" class="${UI.sigDir === "BEAR" ? "on" : ""}">▼ Düşüş${n("BEAR")}</button></div>
          <div class="subrow"><input class="search" id="search" type="search" placeholder="Sembol ara" autocomplete="off" autocapitalize="characters">
            <button class="iconbtn sm" id="btnCopy" aria-label="TradingView listesini kopyala" title="TradingView listesini kopyala"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></button></div>
-         <div class="chips">${chip(UI.fNew, 'data-t="fNew"', `Sadece yeni${cnt.NEW ? ` · ${cnt.NEW}` : ""}`)}${chip(UI.fStrong, 'data-t="fStrong"', "Sadece güçlü")}</div>`;
+         <div class="chips">${chip(UI.fNew, 'data-t="fNew"', `Sadece yeni${cnt.NEW ? ` · ${cnt.NEW}` : ""}`)}${chip(UI.fStrong, 'data-t="fStrong"', "Sadece güçlü")}${chip(UI.fTrend, 'data-t="fTrend"', `Trend yönünde (${trendName(UI.sigTf, DS[`${UI.market}_${UI.sigTf}`])})`)}</div>`;
   } else if (UI.tab === "lists") {
     if (!tfs.includes(UI.listTf)) UI.listTf = tfs.includes("daily") ? "daily" : tfs[0];
     const dsk = `${UI.market}_${UI.listTf}`, ds = DS[dsk];
@@ -171,6 +248,12 @@ function renderSub() {
         ${chip(UI.listStatus === "active", 'data-k="listStatus" data-v="active" data-toggle="1"', "Bölgede")}
         ${chip(UI.listStatus === "exited", 'data-k="listStatus" data-v="exited" data-toggle="1"', "Çıkmış")}
         ${chip(UI.deep, 'data-t="deep"', UI.listSide === "oversold" ? `${wtp.os_level2 ?? -53} altı` : `${wtp.ob_level2 ?? 53} üstü`)}</div>`;
+  } else if (UI.tab === "perf") {
+    const ptfs = TF_ORDER.filter(tf => perfTfs(UI.market).includes(tf));
+    if (ptfs.length && !ptfs.includes(UI.perfTf)) UI.perfTf = ptfs[0];
+    if (ptfs.length) h += `<div class="row2"><div class="seg">${ptfs.map(tf => `<button data-k="perfTf" data-v="${tf}" class="${UI.perfTf === tf ? "on" : ""}">${TF_LABEL[tf]}</button>`).join("")}</div>
+      <div class="seg"><button data-k="perfDir" data-v="BULL" class="${UI.perfDir === "BULL" ? "on" : ""}">▲ Yükseliş</button><button data-k="perfDir" data-v="BEAR" class="${UI.perfDir === "BEAR" ? "on" : ""}">▼ Düşüş</button></div></div>
+      <div class="chips"><span class="chiplbl">Sinyalden sonra</span>${["5", "20", "60"].map(x => chip(UI.perfH === x, `data-k="perfH" data-v="${x}"`, `${x} bar`)).join("")}</div>`;
   } else {
     if (!tfs.includes(UI.watchTf)) UI.watchTf = tfs.includes("daily") ? "daily" : tfs[0];
     h += `<div class="seg">${tfs.map(tf => `<button data-k="watchTf" data-v="${tf}" class="${UI.watchTf === tf ? "on" : ""}">${TF_LABEL[tf]}</button>`).join("")}</div>`;
@@ -196,15 +279,44 @@ async function renderSignals() {
   $("#tbNew").textContent = all.filter(x => x.age === 0 && x.strength !== "WEAK").length || "";
   const q = query();
   ITEMS = all.filter(x => x.dir === UI.sigDir && (!q || x.row.s.toUpperCase().includes(q)) &&
-    (!UI.fNew || x.age === 0) && (!UI.fStrong || x.strength !== "WEAK"));
+    (!UI.fNew || x.age === 0) && (!UI.fStrong || x.strength !== "WEAK") && (!UI.fTrend || x.rk.trend === "with"));
   const nNew = ITEMS.filter(x => x.age === 0).length, nStrong = ITEMS.filter(x => x.strength !== "WEAK").length;
+  const nAgainst = ITEMS.filter(x => x.rk.trend === "against").length;
   const ds = DS[k];
-  let h = `<div class="note">${TF_LABEL[tf]} · ${UI.sigDir === "BULL" ? "Oversold listesinden yükseliş" : "Overbought listesinden düşüş"} kırılımları · <b>${ITEMS.length}</b> sinyal, <b>${nNew}</b> yeni, <b>${nStrong}</b> güçlü${ds && ds.bar_date ? ` · son bar ${esc(ds.bar_date)}${ds.live && tf === "4h" ? " (canlı)" : ""}` : ""}</div>`;
-  if (!ITEMS.length) h += `<div class="empty">Bu listede sinyal yok.</div>`;
+  let h = regimeHTML(UI.market, UI.sigDir);
+  h += `<div class="note">${TF_LABEL[tf]} · ${UI.sigDir === "BULL" ? "Oversold listesinden yükseliş" : "Overbought listesinden düşüş"} kırılımları · <b>${ITEMS.length}</b> sinyal, <b>${nNew}</b> yeni, <b>${nStrong}</b> güçlü${nAgainst ? `, <b>${nAgainst}</b> trend tersine` : ""}${ds && ds.bar_date ? ` · son bar ${esc(ds.bar_date)}${ds.live && tf === "4h" ? " (canlı)" : ""}` : ""}</div>`;
+  const mix = sectorMix(ITEMS.map(x => x.row.s), ds);
+  if (mix.top && mix.known >= 5 && mix.top.share >= 0.4)
+    h += `<div class="warnbox">⚠ Bu sinyallerin <b>%${Math.round(mix.top.share * 100)}</b> kadarı (${mix.top.n}/${mix.known}) <b>${esc(mix.top.name)}</b> sektöründe. Aynı sektördeki hisseler genelde birlikte hareket eder; hepsine birden girmek riski bölmez.</div>`;
+  if (!ITEMS.length) h += `<div class="empty">Bu listede sinyal yok.${UI.fTrend ? " “Trend yönünde” filtresini kapatmayı dene." : ""}</div>`;
   h += ITEMS.slice(0, shown).map((x, i) => sigCard(x, i)).join("");
   if (ITEMS.length > shown) h += `<button class="more" id="btnMore">${ITEMS.length - shown} sinyal daha göster</button>`;
-  h += `<div class="note">${describeRule()} Puan (0–100): RSI teyidi, tetikleyici sayısı, WT kesişimi, ${(META && META.wt && META.wt.os_level2) || -53}/${(META && META.wt && META.wt.ob_level2) || 53} derinliği ve sinyalin tazeliğinden hesaplanır.</div>`;
+  const tn = trendName(tf, ds);
+  h += `<div class="note">${describeRule()} Puan (0–100): RSI teyidi, tetikleyici sayısı, WT kesişimi, ${(META && META.wt && META.wt.os_level2) || -53}/${(META && META.wt && META.wt.ob_level2) || 53} derinliği ve sinyalin tazeliğinden hesaplanır.${riskRuleTxt(tn)}</div>`;
   $("#main").innerHTML = h;
+}
+function riskRuleTxt(tn) {
+  const RK = CFG.risk, t = [];
+  if (RK.trend === "penalize") t.push(`fiyat ${tn} ortalamanın ters tarafındaysa −15`);
+  if (RK.earn === "penalize" && +RK.earnDays > 0) t.push(`${RK.earnDays} gün içinde bilanço varsa −10`);
+  if (RK.regime) t.push("piyasa durumu sinyalin tersineyse −10");
+  const hid = [RK.trend === "hide" ? "trend tersine olanlar" : "", RK.earn === "hide" && +RK.earnDays > 0 ? "bilançosu yakın olanlar" : ""].filter(Boolean);
+  return (t.length ? ` Risk düzeltmesi: ${t.join(", ")}.` : "") + (hid.length ? ` Gizlenen: ${hid.join(", ")}.` : "") +
+    ` Stop = kapanış ${"∓"} ${String(RK.atrMult).replace(".", ",")}×ATR.`;
+}
+function riskTags(rk, dir, tf, ds) {
+  const tags = [], tn = trendName(tf, ds);
+  if (rk.trend === "against") tags.push(`<span class="tag warn" title="Fiyat ${tn} ortalamanın ${dir === "BULL" ? "altında" : "üstünde"}">${tn} ${dir === "BULL" ? "altında" : "üstünde"} ${pct(rk.dist, 0)}</span>`);
+  else if (rk.trend === "with") tags.push(`<span class="tag ok" title="Fiyat ${tn} ortalamanın ${dir === "BULL" ? "üstünde" : "altında"}">${tn} ${dir === "BULL" ? "üstünde" : "altında"}</span>`);
+  if (rk.earnSoon) tags.push(`<span class="tag warn">Bilanço ${rk.ed === 0 ? "bugün" : rk.ed === 1 ? "yarın" : `${rk.ed} gün`}</span>`);
+  if (rk.sec) tags.push(`<span class="tag sector">${esc(rk.sec)}</span>`);
+  return tags;
+}
+function riskLine(rk) {
+  const p = [];
+  if (rk.stop) p.push(`Stop <b>${fmtPx(rk.stop.px)}</b> (${pct(rk.stop.pct)})`);
+  if (rk.hi != null && rk.hi < -0.5) p.push(`52h zirveden <b>${pct(rk.hi, 0)}</b>`);
+  return p.length ? `<div class="meta">${p.join(" · ")}</div>` : "";
 }
 function sigCard(x, i) {
   const r = x.row, d = x.dir === "BULL";
@@ -213,10 +325,13 @@ function sigCard(x, i) {
   tags.push(`<span class="tag ${d ? "bull" : "bear"}">${d ? "▲" : "▼"} ${x.strength === "WEAK" ? "Zayıf" : "Güçlü"}</span>`);
   if (x.live && x.tf === "4h") tags.push(`<span class="tag live" title="Son 4 saatlik bar henüz kapanmadı">canlı</span>`);
   const rsiOk = x.trig.includes("RSI") ? " · RSI ✓" : "";
+  const ds = DS[`${x.m}_${x.tf}`], rt = riskTags(x.rk, x.dir, x.tf, ds);
   return `<button class="card ${d ? "bull" : "bear"}" data-i="${i}">
     <div class="l1"><div class="ttl"><span class="sym">${esc(symOf(r.s))}</span><span class="ex">${esc(exOf(r.tv))}</span></div><div class="px">${fmtPx(r.c)}</div></div>
     <div class="l2">${tags.join("")}${scoreHTML(x.score)}</div>
-    <div class="meta"><b>${esc(trigTxt(x.trig))}</b>${rsiOk} · ${r.zl} · ${agoTxt(x.age)} · WT1 ${r.w1.toFixed(1)}</div>
+    ${rt.length ? `<div class="l2">${rt.join("")}</div>` : ""}
+    <div class="meta"><b>${esc(trigTxt(x.trig))}</b>${rsiOk} · ${r.zl} · ${agoTxt(x.age)} · WT1 ${r.w1.toFixed(1)}${x.why.length ? ` · <span class="pen">${esc(x.why.join(", "))}</span>` : ""}</div>
+    ${riskLine(x.rk)}
   </button>`;
 }
 
@@ -295,8 +410,10 @@ async function renderWatch() {
     const sigLine = last ? `<span class="tag ${last.dir === "BULL" ? "bull" : "bear"}">${last.dir === "BULL" ? "▲" : "▼"} ${last.strength === "WEAK" ? "Zayıf" : "Güçlü"}</span>
         <span class="meta"><b>${esc(trigTxt(last.trig))}</b>${last.trig.includes("RSI") ? " · RSI ✓" : ""} · ${agoTxt(last.ago)}</span>`
       : `<span class="meta">Son 10 barda kırılım yok</span>`;
+    const wt_tags = watchTags(ds, row, UI.watchTf);
     cards.push(`<button class="card ${zc}" data-i="${idx}">
       <div class="l1"><div class="ttl"><span class="sym">${esc(symOf(row.s))}</span><span class="ex">${esc(exOf(row.tv))}</span></div><div class="px">${fmtPx(row.c)}</div></div>
+      ${wt_tags.tags.length ? `<div class="l2">${wt_tags.tags.join("")}</div>` : ""}${wt_tags.line}
       <div class="gauge" title="WT1 ${w1.toFixed(1)}" style="background:linear-gradient(90deg, rgba(38,176,122,.45) 0 ${(wt.os_level1 + 100) / 2}%, var(--raise) ${(wt.os_level1 + 100) / 2}% ${(wt.ob_level1 + 100) / 2}%, rgba(236,91,86,.45) ${(wt.ob_level1 + 100) / 2}% 100%)"><i style="left:${pos}%"></i></div>
       <div class="meta">WT1 <b>${w1.toFixed(1)}</b> · ${zone}${wx <= 10 ? ` · WT✕ ${agoTxt(wx)}` : ""}</div>
       <div class="l2">${sigLine}</div></button>`);
@@ -308,8 +425,90 @@ async function renderWatch() {
     <div class="wchips">${syms.map(s => `<span class="wchip ${(WATCH.saved[UI.market] || []).includes(s) ? "" : "pending"}">${esc(s)}<button data-del="${esc(s)}" aria-label="${esc(s)} sil">×</button></span>`).join("") || `<span class="meta">Liste boş. Takip etmek istediğin sembolleri ekle.</span>`}</div>
     ${dirty ? `<button class="btn primary" id="btnWSave" ${window.DEMO ? "disabled" : ""}>Kaydet ve ${UI.market.toUpperCase()} taramasını başlat</button><div class="status" id="wStatus">Kaydedince sunucu bu sembolleri her taramada indirir (10–20 dk).</div>` : ""}
   </div>`;
-  $("#main").innerHTML = editor + cards.join("") +
+  const mix = sectorMix(rows.filter(r => syms.some(s => r.s === s.replace(".", "-") || r.s === s || r.s.split("/")[0] === s)).map(r => r.s), ds);
+  let mixH = "";
+  if (mix.known >= 2 && UI.market !== "crypto") {
+    const col = ["#e8b04a", "#6aa6f8", "#26b07a", "#c79bf2", "#ec5b56", "#8793a3"];
+    mixH = `<div class="mix"><div class="mixhd">Sektör dağılımı · ${mix.known} hisse</div>
+      <div class="mixbar">${mix.arr.map(([n, c], i) => `<i style="flex:${c};background:${col[Math.min(i, col.length - 1)]}" title="${esc(n)} ${c}"></i>`).join("")}</div>
+      <div class="mixlg">${mix.arr.map(([n, c], i) => `<span><i class="sw" style="background:${col[Math.min(i, col.length - 1)]}"></i>${esc(n)} <b>${c}</b></span>`).join("")}</div>
+      ${mix.top.share >= 0.4 && mix.known >= 4 ? `<div class="warnbox">⚠ Listenin <b>%${Math.round(mix.top.share * 100)}</b> kadarı <b>${esc(mix.top.name)}</b> sektöründe. Bu hisseler aynı haberlerle birlikte yükselip düşer; çok sayıda hisse tutmak bu durumda riski bölmez.</div>` : ""}
+    </div>`;
+  }
+  const trendSum = (() => {
+    const t = rows.filter(r => syms.some(s => r.s === s.replace(".", "-") || r.s === s || r.s.split("/")[0] === s)).map(r => (ctxOf(ds, r.s).t || [])[0]).filter(v => v != null);
+    if (t.length < 2) return "";
+    const below = t.filter(v => v === 0).length;
+    return `<div class="note">Listendeki ${t.length} sembolden <b>${below}</b> tanesi ${trendName(UI.watchTf, ds)} ortalamanın altında.</div>`;
+  })();
+  $("#main").innerHTML = editor + mixH + trendSum + cards.join("") +
     `<div class="note">İzleme listesindeki semboller WT bölgesinde olmasa da taranır. Kırılımlar seçtiğin göstergelere göre, bölge şartı olmadan gösterilir.</div>`;
+}
+
+// ------------------------------------------------------------ PERFORMANS (geçmiş test, sunucuda hesaplanır)
+const PERF = {};
+const perfTfs = m => (META && META.markets && META.markets[m] && META.markets[m].perf && META.markets[m].perf.tfs) || [];
+async function loadPerf(m) {
+  if (m in PERF) return PERF[m];
+  try { PERF[m] = await getJSON(`data/perf_${m}.json`); } catch { PERF[m] = null; }
+  return PERF[m];
+}
+async function renderPerf() {
+  ITEMS = [];
+  const P = await loadPerf(UI.market);
+  if (render.sub !== false) renderSub();
+  const T = P && P.tf && P.tf[UI.perfTf];
+  if (!T) { $("#main").innerHTML = `<div class="empty">Performans verisi henüz yok. Bir sonraki tam taramadan sonra burada görünecek.</div>`; return; }
+  const D = T[UI.perfDir], H = UI.perfH, G = D.groups;
+  const u = UI.perfTf === "weekly" ? "H" : "G", tn = `${T.trend_len}${u}`, bl = "200G";
+  const bull = UI.perfDir === "BULL";
+  const rows = [["all", "Tüm sinyaller"], ["strong", "Güçlü (RSI teyitli)"], ["weak", "Zayıf"],
+    ["with", `Trend yönünde (${tn} ${bull ? "üstü" : "altı"})`], ["against", `Trend tersine (${tn} ${bull ? "altı" : "üstü"})`],
+    ["mkt_up", `Endeks ${bl} üstündeyken`], ["mkt_dn", `Endeks ${bl} altındayken`], ["best", "Güçlü + trend yönünde"]];
+  const cell = v => v == null ? `<td class="num mut">–</td>` : `<td class="num ${v > 0 ? "pos" : v < 0 ? "neg" : ""}">${pct(v)}</td>`;
+  const tr = ([k, lbl]) => {
+    const g = G[k], s = g && g.h[H];
+    if (!s) return `<tr><th>${lbl}</th><td class="num mut" colspan="5">sonuç yok</td></tr>`;
+    const few = s.n < 30 ? ` <span class="mut" title="Az örnek, sonuç güvenilir değil">az</span>` : "";
+    return `<tr class="${k === "all" ? "tot" : ""}"><th>${lbl}</th><td class="num">${s.n}${few}</td><td class="num"><b>%${Math.round(s.win)}</b></td>${cell(s.avg)}${cell(s.med)}<td class="num">${g.stop ? `%${Math.round(g.stop.pct)}` : "–"}</td></tr>`;
+  };
+  const cmp = (a, b, la, lb) => {
+    const x = G[a] && G[a].h[H], y = G[b] && G[b].h[H];
+    if (!x || !y || x.n < 20 || y.n < 20) return "";
+    return `<li>${la}: <b>%${Math.round(x.win)}</b> isabet, ortalama <b>${pct(x.avg)}</b>. ${lb}: <b>%${Math.round(y.win)}</b> isabet, ortalama <b>${pct(y.avg)}</b>.</li>`;
+  };
+  const ins = [cmp("with", "against", "Trend yönündeki sinyaller", "Trend tersindekiler"),
+               cmp("mkt_up", "mkt_dn", `Endeks ${bl} üstündeyken`, "Altındayken"),
+               cmp("strong", "weak", "Güçlü sinyaller", "Zayıflar")].filter(Boolean);
+  let h = `<div class="note">${TF_LABEL[UI.perfTf]} · ${bull ? "yükseliş" : "düşüş"} sinyalleri · ${D.first ? `${esc(fmtDay(D.first))} ${D.first.slice(0, 4)} – ${esc(fmtDay(D.last))} ${D.last.slice(0, 4)}` : ""} · ${T.symbols} sembol</div>`;
+  if (ins.length) h += `<div class="sec"><h2>${H} bar sonra</h2><ul class="ins">${ins.join("")}</ul></div>`;
+  h += `<div class="pwrap"><div class="ptable"><table><thead><tr><th></th><th>Sinyal</th><th>İsabet</th><th>Ort.</th><th>Medyan</th><th title="${String(T.atr_mult).replace(".", ",")}×ATR stopuna ${T.stop_bars} bar içinde değdi">Stop</th></tr></thead>
+    <tbody>${rows.map(tr).join("")}</tbody></table></div></div>
+    <div class="note"><b>İsabet</b>: ${H} bar sonra fiyatın sinyal yönünde olduğu sinyallerin oranı. <b>Ort./Medyan</b>: sinyal barının kapanışından ${H} bar sonraki kapanışa getiri${bull ? "" : " (düşüş sinyalinde fiyat düştüyse pozitif)"}. <b>Stop</b>: ${String(T.atr_mult).replace(".", ",")}×ATR stopuna ${T.stop_bars} bar içinde değen sinyallerin oranı. Ortalama ile medyan çok farklıysa sonucu birkaç büyük hareket belirliyor demektir.</div>`;
+  const rec = D.recent || [];
+  if (rec.length) {
+    h += `<div class="sec"><h2>Son sinyaller ve sonuçları</h2>${rec.map(r => {
+      const res = [5, 20].map(x => r[`r${x}`] == null ? `<span class="mut">${x}b bekliyor</span>` : `<span class="${r[`r${x}`] > 0 ? "pos" : "neg"}">${x}b ${pct(r[`r${x}`])}</span>`).join(" ");
+      return `<div class="prow"><span class="num mut">${esc(fmtDay(r.d))}</span><b>${esc(symOf(r.s))}</b><span class="tag ${r.st === "S" ? "strong" : "weak"}">${r.st === "S" ? "Güçlü" : "Zayıf"}</span>${r.tr === 0 ? `<span class="tag warn">trend tersine</span>` : ""}${r.stop === 1 ? `<span class="tag warn">stop</span>` : ""}<span class="res num">${res}</span></div>`;
+    }).join("")}</div>`;
+  }
+  h += `<div class="note">Bu tablo sunucudaki varsayılan kurala (config.yaml) göre hesaplanır, bu cihazdaki kırılım ayarlarına göre değil. Bugün işlem gören semboller üzerinden hesaplandığı için borsadan çıkmış ya da batmış şirketler yok; gerçek sonuçlar bundan biraz daha kötü olabilir. İşlem maliyeti dahil değil. Geçmiş sonuçlar gelecek için garanti değildir.</div>`;
+  $("#main").innerHTML = h;
+}
+
+function watchTags(ds, row, tf) {
+  const cx = ctxOf(ds, row.s), t = cx.t || [], tags = [], tn = trendName(tf, ds), sn = shortName(tf, ds);
+  if (t[0] === 1) tags.push(`<span class="tag ok">${tn} üstünde ${pct(t[1], 0)}</span>`);
+  else if (t[0] === 0) tags.push(`<span class="tag warn">${tn} altında ${pct(t[1], 0)}</span>`);
+  if (t[4] && t[5] != null && t[5] <= 30) tags.push(`<span class="tag ${t[4] === "G" ? "ok" : "warn"}">${t[4] === "G" ? "Altın" : "Ölüm"} kesişimi · ${agoTxt(t[5])}</span>`);
+  const ed = UI.market === "crypto" ? null : daysTo(cx.er);
+  if (ed != null && ed >= 0 && ed <= Math.max(+CFG.risk.earnDays, 0)) tags.push(`<span class="tag warn">Bilanço ${ed === 0 ? "bugün" : ed === 1 ? "yarın" : `${ed} gün`}</span>`);
+  if (cx.sec && UI.market !== "crypto") tags.push(`<span class="tag sector">${esc(secName(cx.sec))}</span>`);
+  const p = [];
+  if (cx.hi != null && cx.hi < -0.5) p.push(`52h zirveden <b>${pct(cx.hi, 0)}</b>`);
+  if (t[2] != null && t[3] != null) p.push(`${sn} <b>${fmtPx(t[2])}</b> · ${tn} <b>${fmtPx(t[3])}</b>`);
+  if (ed != null && ed > +CFG.risk.earnDays && ed <= 90) p.push(`bilanço ${esc(fmtDay(cx.er))}`);
+  return { tags, line: p.length ? `<div class="meta">${p.join(" · ")}</div>` : "" };
 }
 
 // ------------------------------------------------------------ ortak render
@@ -324,6 +523,7 @@ async function render(sub = true) {
   if (!$("#main").innerHTML) $("#main").innerHTML = `<div class="empty">Yükleniyor…</div>`;
   if (UI.tab === "signals") await renderSignals();
   else if (UI.tab === "lists") await renderLists();
+  else if (UI.tab === "perf") await renderPerf();
   else await renderWatch();
   if (token !== window.__rendering) return;
 }
@@ -351,11 +551,11 @@ async function openChart(x) {
   let b;
   try { b = await getJSON(`data/bars/${x.m}_${x.tf}/${safe(r.s)}.json`); }
   catch { b = ds.bars[r.s]; }
-  drawChart(box, b, ds, x.tf);
+  drawChart(box, b, ds, x.tf, x);
 }
 const fmtTime = (sec, intra) => new Date(sec * 1000).toLocaleString("tr-TR", Object.assign(
   { timeZone: "UTC", day: "2-digit", month: "short", year: "2-digit" }, intra ? { hour: "2-digit", minute: "2-digit" } : {}));
-function drawChart(box, b, ds, tf) {
+function drawChart(box, b, ds, tf, x = {}) {
   if (chart) { chart.remove(); chart = null; }
   const css = getComputedStyle(document.documentElement);
   const C = k => css.getPropertyValue(k).trim();
@@ -392,6 +592,15 @@ function drawChart(box, b, ds, tf) {
       color: i < d.length - 1 && d[i + 1] !== d[i] && d[i] !== 0 ? "rgba(0,0,0,0)" : d[i] === 1 ? bull : bear }), bull, 1.5);
   }
   if (R.ef) { line(pts(R.ef), acc, 1.2); line(pts(R.es), "#6aa6f8", 1.2); }
+  // trend ortalamaları (50/200 gün, haftalıkta 10/40 hafta)
+  const [tls, tll] = (ds && ds.trend_len) || [50, 200];
+  const smaS = window.WTI.sma(b.c, tls), smaL = window.WTI.sma(b.c, tll);
+  const hasS = smaS.some(v => !isNaN(v)), hasL = smaL.some(v => !isNaN(v));
+  if (hasS) line(pts(smaS), "rgba(200,206,214,.55)", 1, 0, { lineStyle: 2 });
+  if (hasL) line(pts(smaL), "#e4e8ee", 2);
+  // ATR stopu (sadece sinyal kartından açıldıysa)
+  const rk = x && x.rk;
+  if (rk && rk.stop) candle.createPriceLine({ price: rk.stop.px, color: bear, lineWidth: 1, lineStyle: 0, axisLabelVisible: true, title: "Stop" });
 
   // sinyal okları: sinyalin başladığı (veya zayıftan güçlüye döndüğü) bar
   const markers = [];
@@ -461,7 +670,15 @@ function drawChart(box, b, ds, tf) {
     `<span><i class="dot" style="background:#9aa5b4"></i> zayıf</span>`, `<span><i class="dot" style="background:#f5d90a"></i> WT bölge içi kesişim</span>`];
   if (R.st) lg.push(`<span><i class="sw" style="background:${bull}"></i><i class="sw" style="background:${bear}"></i> Supertrend</span>`);
   if (R.ef) lg.push(`<span><i class="sw" style="background:${acc}"></i> EMA${CFG.ema.fast}</span><span><i class="sw" style="background:#6aa6f8"></i> EMA${CFG.ema.slow}</span>`);
-  $("#chartInfo").innerHTML = `<div class="legend">${lg.join("")}</div>
+  if (hasS) lg.push(`<span><i class="sw" style="background:rgba(200,206,214,.55)"></i> ${shortName(tf, ds)} ort.</span>`);
+  if (hasL) lg.push(`<span><i class="sw" style="background:#e4e8ee"></i> ${trendName(tf, ds)} ort.</span>`);
+  if (rk && rk.stop) lg.push(`<span><i class="sw" style="background:${bear}"></i> Stop ${fmtPx(rk.stop.px)}</span>`);
+  const cx = ctxOf(ds, x && x.row ? x.row.s : ""), info = [];
+  if (cx.sec) info.push(esc(secName(cx.sec)));
+  if (x && x.m !== "crypto" && x.row) { const ed = daysTo(cx.er); info.push(cx.er && ed >= 0 ? `Bilanço ${esc(fmtDay(cx.er))} (${ed === 0 ? "bugün" : `${ed} gün`})` : "Bilanço tarihi bilinmiyor"); }
+  if (cx.t && cx.t[4]) info.push(`${cx.t[4] === "G" ? "Altın" : "Ölüm"} kesişimi${cx.t[5] != null ? ` ${agoTxt(cx.t[5])}` : ""}`);
+  if (cx.hi != null) info.push(`52h zirveden ${pct(cx.hi, 0)}`);
+  $("#chartInfo").innerHTML = `<div class="legend">${lg.join("")}</div>${info.length ? `<div class="cinfo">${info.join(" · ")}</div>` : ""}
     <div>Bar fiyatlarını görmek için parmağını grafikte gezdir. Oklar yalnızca WT bölgesindeyken ya da çıktıktan sonraki ${wt.keep_after_exit} bar içinde gösterilir.</div>`;
 }
 
@@ -508,6 +725,15 @@ function renderSettings() {
     <div class="opt"><div class="hd"><label for="osBear">Oversold'da düşüş devamı<small>OS listesinde düşüş kırılımlarını da göster</small></label>${toggle("osBear", CFG.osBear)}</div></div>
     <button class="btn" id="btnReset">Kırılım ayarlarını varsayılana döndür</button>
   </section>
+  <section class="sec"><h2>Risk filtreleri</h2>
+    <div class="status">Bu ayarlar sinyali değiştirmez; düşen bir hisseye "ucuzladı" diye girmeyi zorlaştırır. Etiket: sadece gösterir. Puan düşür: sinyal listede kalır ama aşağı iner. Gizle: listeden çıkarır.</div>
+    <div class="params">
+      ${sel("rk_trend", "Uzun ortalamanın ters tarafı", CFG.risk.trend, [["label", "Etiket"], ["penalize", "Puan düşür"], ["hide", "Gizle"]])}
+      ${sel("rk_earn", "Yaklaşan bilanço", CFG.risk.earn, [["label", "Etiket"], ["penalize", "Puan düşür"], ["hide", "Gizle"]])}
+      ${numIn("rk_ed", "Bilanço uyarısı (gün)", CFG.risk.earnDays)}
+      ${numIn("rk_atr", "Stop (ATR çarpanı)", CFG.risk.atrMult, 0.1)}</div>
+    <div class="opt"><div class="hd"><label for="rk_regime">Piyasa durumunu puana kat<small>Endeksler düşüş trendindeyken yükseliş sinyallerinin puanı 10 düşer (düşüşte tersi)</small></label>${toggle("rk_regime", CFG.risk.regime)}</div></div>
+  </section>
   <section class="sec"><h2><span class="main">WT alpha</span> · ana gösterge</h2>
     <div class="status">Bu ayarlar listeleri belirler. Değişiklik GitHub'daki tarayıcıya kaydedilir ve tüm piyasalar yeniden taranır (10–20 dk).</div>
     <div class="params">
@@ -536,6 +762,8 @@ function readSettings() {
     rsi: { role: v("rsi_role").value, mode: v("rsi_mode").value, len: n("rsi_len", 14, 2) },
     lookback: n("lookback", 2), rsiLookback: n("rsi_lb", 3),
     obBull: v("obBull").checked, osBear: v("osBear").checked,
+    risk: { trend: v("rk_trend").value, earn: v("rk_earn").value, earnDays: n("rk_ed", 7, 0),
+            atrMult: n("rk_atr", 2, 0.1), regime: v("rk_regime").checked },
   };
   store.set("wt_cfg", CFG);
   GH.owner = v("gh_owner").value.trim(); GH.repo = v("gh_repo").value.trim(); GH.token = v("gh_token").value.trim();
@@ -680,6 +908,8 @@ $("#form").addEventListener("click", e => {
     CFG.rsi.len = d.rsi_len; CFG.rsi.mode = d.rsi_mode; CFG.lookback = d.lookback; CFG.rsiLookback = d.rsi_lookback;
     if (d.wt_cross != null) CFG.wtx.on = !!d.wt_cross; if (d.wt_cross_lookback) CFG.wtx.lookback = d.wt_cross_lookback;
     CFG.obBull = !!d.overbought_bullish_continuation; CFG.osBear = !!d.oversold_bearish_continuation;
+    const r = META.risk_defaults;
+    if (r) { if (r.atr_mult) CFG.risk.atrMult = r.atr_mult; if (r.warn_days != null) CFG.risk.earnDays = r.warn_days; }
   }
   await render();
 })();

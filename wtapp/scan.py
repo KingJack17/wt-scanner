@@ -17,9 +17,11 @@ import pandas as pd
 import requests
 import yaml
 
+import context as CX
 import data as D
 import db as DB
 import export as X
+import perf as P
 from indicators import wavetrend, supertrend, ema, rsi, crossed_above, crossed_below, wt_zone_cross
 
 log = logging.getLogger("wtscanner")
@@ -214,6 +216,31 @@ def telegram(cfg, text: str):
         log.warning("Telegram gönderilemedi: %s", e)
 
 
+# ================================================================== piyasa durumu
+def market_regime(market, mcfg, universe, cfg, demo):
+    """Endekslerin 200 günlük ortalamaya göre durumu + genişlik. Geçmiş test için ilk endeksi döndürür."""
+    names = ((cfg.get("regime") or {}).get("benchmarks") or {}).get(market, [])
+    ls, ll = CX.lens_for(cfg, "daily")
+    try:
+        benches = D.fetch_benchmarks(market, mcfg, names, universe, demo)
+    except Exception as e:
+        log.warning("  endeks verisi alınamadı: %s", e)
+        benches = {}
+    states = [CX.bench_state(n, df, ll) for n, df in benches.items()]
+    states = [b for b in states if b]
+    br = CX.breadth(universe, "daily", ls, ll)
+    last = max((pd.Timestamp(d["daily"].index[-1]) for d in universe.values()
+                if d.get("daily") is not None and len(d["daily"])), default=None)
+    reg = {**CX.regime(states, br), **br, "bench": states, "lens": [ls, ll],
+           "date": str(last.date()) if last is not None else None,
+           "generated": datetime.now().isoformat(timespec="seconds")}
+    X.update_regime(market, reg, cfg)
+    log.info("  piyasa durumu: %s · %s · %%%s hisse %d günlük ortalamanın üstünde", reg["state"],
+             ", ".join(f"{b['name']} {'üstünde' if b['above'] else 'altında'}" for b in states) or "endeks yok",
+             br.get("p50"), ls)
+    return next(iter(benches.values()), None)
+
+
 # ================================================================== main
 FETCHERS = {"us": D.fetch_us, "crypto": D.fetch_crypto, "bist": D.fetch_bist}
 
@@ -255,6 +282,14 @@ def run_market(market, tfs, stage, cfg, demo):
     log.info("━━ %s (%s) ━━", market.upper(), ", ".join(tfs))
     watch = load_watch(market)
     msg = []
+    pcfg = cfg.get("profiles") or {}
+    prof_path = os.path.join(os.path.dirname(cfg["db_dir"].rstrip("/")) or ".", f"profiles_{market}.json")
+    try:
+        with open(prof_path) as f:
+            profiles = json.load(f)
+    except Exception:
+        profiles = {}
+    perf_out = {}
     # günlük+haftalık aynı veriden, 4 saatlik ayrı veriden gelir
     groups = [g for g in (["daily", "weekly"], ["4h"]) if any(t in tfs for t in g)]
     demo_data = D.fetch_demo(market) if demo else None
@@ -279,6 +314,10 @@ def run_market(market, tfs, stage, cfg, demo):
                 except Exception as e:
                     log.warning("  izleme listesi indirilemedi: %s", e)
         wfound, wmissing = _resolve_watch(watch, universe, market)
+        full = stage != "2" or demo          # evrenin tamamı indirildi mi (genişlik ve geçmiş test için)
+        bench = None
+        if gkey == "dw" and full and universe:
+            bench = market_regime(market, mcfg, universe, cfg, demo)
         for tf in group:
             if tf not in tfs:
                 continue
@@ -288,18 +327,43 @@ def run_market(market, tfs, stage, cfg, demo):
             else:
                 h = TF_MAP[tf][0]
                 lists = {f"{h}_{s}": DB.read_watchlist(con, f"{h}_{s}") for s in ("oversold", "overbought")}
+            if pcfg.get("enabled", True):
+                need = sorted({r["symbol"] for rows in lists.values() for r in rows} | set(wfound))
+                try:
+                    D.fetch_profiles(market, need, profiles, pcfg, demo)
+                except Exception as e:
+                    log.warning("  sektör/bilanço bilgisi alınamadı: %s", e)
             X.export_market_tf(market, tf, universe, lists, cfg, watch=(wfound, wmissing),
                                live=(tf == "4h" and not demo and D.h4_live(
-                                   next(iter(universe.values()))["h4"] if universe else None)))
+                                   next(iter(universe.values()))["h4"] if universe else None)),
+                               profiles=profiles)
+            pf = cfg.get("performance") or {}
+            if full and pf.get("enabled", True) and tf in pf.get("timeframes", ["daily", "weekly"]):
+                log.info(" Sinyal performansı (%s)", tf)
+                try:
+                    perf_out[tf] = P.backtest(universe, TF_MAP[tf][1], tf, cfg, bench)
+                    b = perf_out[tf]["BULL"]["groups"]["all"]
+                    log.info("  %d yükseliş sinyali, %d düşüş sinyali", b["n"], perf_out[tf]["BEAR"]["groups"]["all"]["n"])
+                except Exception as e:
+                    log.exception("  performans hesaplanamadı: %s", e)
             if stage in ("2", "both"):
                 log.info(" Aşama 2 (%s)", tf)
                 sigs = stage2(con, universe, tf, cfg)
                 report(market, tf, sigs, cfg)
                 strong = [s for s in sigs if s["strength"] == "STRONG"]
                 if strong:
-                    msg.append(f"{market.upper()} {tf}: " + ", ".join(
-                        f"{s['symbol']}({s['direction']})" for s in strong))
+                    def mark(sg):
+                        df = universe[sg["symbol"]][TF_MAP[tf][1]]
+                        t = CX.symbol_ctx(df, tf, cfg)["t"][0]
+                        against = t is not None and (t == 1) != (sg["direction"] == "BULL")
+                        return f"{sg['symbol']}({sg['direction']}{' ⚠trend tersine' if against else ''})"
+                    msg.append(f"{market.upper()} {tf}: " + ", ".join(mark(sg) for sg in strong))
     export_watchlists(con, market, cfg)
+    if perf_out:
+        X.write_perf(market, perf_out, cfg)
+    if profiles:
+        with open(prof_path, "w") as f:
+            json.dump(profiles, f)
     if msg:
         telegram(cfg, "\n".join(msg))
     con.close()

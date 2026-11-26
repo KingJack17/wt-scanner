@@ -286,6 +286,126 @@ def fetch_crypto(cfg, symbols: list[str] | None = None) -> dict:
     raise RuntimeError(f"Hiçbir kripto borsasına erişilemedi: {last_err}")
 
 
+# ------------------------------------------------------------------ endeksler (piyasa durumu)
+def fetch_benchmarks(market: str, mcfg: dict, names: list[str], universe: dict, demo: bool = False) -> dict:
+    """{ad: günlük df}. US/BIST Yahoo'dan, kripto evrendeki BTC paritesinden."""
+    out = {}
+    if demo:
+        keys = sorted(universe)[:len(names)]
+        return {f"{n.replace('.IS', '')} (demo)": universe[k]["daily"] for n, k in zip(names, keys)}
+    if market == "crypto":
+        for n in names:
+            k = next((k for k in universe if k.split("/")[0] == n), None)
+            if k:
+                out[n] = universe[k]["daily"]
+        return out
+    try:
+        raw = _yf_download(names, mcfg.get("history", "3y"), 10)
+    except Exception as e:
+        log.warning("Endeks verisi alınamadı: %s", e)
+        return out
+    for n, df in raw.items():
+        out[n.replace(".IS", "")] = _completed_daily(df, mcfg["timezone"], mcfg["close_time"])
+    return out
+
+
+# ------------------------------------------------------------------ sektör + bilanço tarihi
+def _to_date(v):
+    try:
+        if v is None:
+            return None
+        if isinstance(v, (int, float)):
+            if v <= 0:
+                return None
+            return datetime.fromtimestamp(v, timezone.utc).date()
+        return pd.Timestamp(v).date()
+    except Exception:
+        return None
+
+
+def _next_earnings(t, info: dict):
+    """Gelecekteki ilk bilanço tarihi (bilinmiyorsa None)."""
+    today = datetime.now(timezone.utc).date()
+    cands = [_to_date(info.get(k)) for k in ("earningsTimestampStart", "earningsTimestamp", "earningsTimestampEnd")]
+    cands = [d for d in cands if d and d >= today]
+    if cands:
+        return min(cands)
+    try:
+        cal = t.calendar
+        v = None
+        if isinstance(cal, dict):
+            v = cal.get("Earnings Date")
+        elif isinstance(cal, pd.DataFrame) and "Earnings Date" in cal.index:
+            v = cal.loc["Earnings Date"].tolist()
+        vals = v if isinstance(v, (list, tuple)) else [v]
+        ds = [d for d in (_to_date(x) for x in vals) if d and d >= today]
+        return min(ds) if ds else None
+    except Exception:
+        return None
+
+
+def fetch_profiles(market: str, symbols: list[str], cache: dict, pcfg: dict, demo: bool = False) -> dict:
+    """Sektör ve bir sonraki bilanço tarihi. Önbellek (cache) yerinde güncellenir ve döndürülür.
+    Kayıt: {"sec": str|None, "sec_t": "YYYY-MM-DD", "er": "YYYY-MM-DD"|None, "er_t": "YYYY-MM-DD"}"""
+    today = datetime.now(timezone.utc).date()
+    iso = today.isoformat()
+    if market == "crypto":
+        for s in symbols:
+            cache[s] = {"sec": "Kripto", "sec_t": iso, "er": None, "er_t": iso}
+        return cache
+    if demo:
+        rng = np.random.default_rng(7)
+        secs = ["Teknoloji", "Teknoloji", "Teknoloji", "Sağlık", "Finans", "Enerji", "Sanayi", "Tüketim"]
+        for s in symbols:
+            k = int(rng.integers(0, len(secs)))
+            er = today + timedelta(days=int(rng.integers(-5, 60)))
+            cache[s] = {"sec": secs[k], "sec_t": iso, "er": er.isoformat() if er >= today else None, "er_t": iso}
+        return cache
+
+    def stale(s):
+        c = cache.get(s)
+        if not c:
+            return True
+        age = lambda k: (today - _to_date(c.get(k) or "1970-01-01")).days
+        er_passed = c.get("er") and _to_date(c["er"]) < today
+        return age("sec_t") >= pcfg.get("sector_days", 30) or age("er_t") >= pcfg.get("earnings_days", 3) or er_passed
+
+    todo = [s for s in symbols if stale(s)][: pcfg.get("max_per_run", 400)]
+    if not todo:
+        return cache
+    log.info("  sektör/bilanço bilgisi: %d sembol (önbellekte %d)", len(todo), len(symbols) - len(todo))
+    import yfinance as yf
+    from concurrent.futures import ThreadPoolExecutor
+    suffix = ".IS" if market == "bist" else ""
+
+    def one(s):
+        t = yf.Ticker(s + suffix)
+        try:
+            info = t.info or {}
+        except Exception:
+            info = {}
+        sec = info.get("sector") or info.get("sectorDisp")
+        er = _next_earnings(t, info)
+        if not info and er is None:
+            raise RuntimeError("boş yanıt")
+        return s, {"sec": sec, "sec_t": iso, "er": er.isoformat() if er else None, "er_t": iso}
+
+    ok = fail = 0
+    with ThreadPoolExecutor(max_workers=int(pcfg.get("threads", 6))) as ex:
+        for fut in [ex.submit(one, s) for s in todo]:
+            try:
+                s, rec = fut.result(timeout=60)
+                old = cache.get(s) or {}
+                if rec["sec"] is None and old.get("sec"):   # sektör gelmediyse eskisini koru
+                    rec["sec"] = old["sec"]
+                cache[s] = rec
+                ok += 1
+            except Exception:
+                fail += 1
+    log.info("  sektör/bilanço: %d güncellendi, %d alınamadı (sonraki taramada tekrar denenir)", ok, fail)
+    return cache
+
+
 # ------------------------------------------------------------------ demo (sentetik)
 def fetch_demo(market: str, n_symbols=150, seed=42) -> dict:
     """İnternet gerektirmeyen rastgele-yürüyüş verisi (sistemi test etmek için)."""

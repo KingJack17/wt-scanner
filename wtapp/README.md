@@ -52,7 +52,26 @@ Haftalık listeler sadece hafta kapandığında değişir, çünkü bitmemiş ba
 - **Sinyaller:** Seçili piyasadaki tüm zaman dilimlerinin kırılımları tek listede ve puana göre sıralı. **YENİ** = sinyal son barda başladı. Puan (0–100): RSI teyidi, tetikleyici sayısı, WT kesişimi, ±53 derinliği, tazelik.
 - **WT Listeleri:** 4S / Günlük / Haftalık × Oversold / Overbought listeleri. WT kesişimi filtresi.
 - **İzleme:** Kendi sembollerin. WT bölgesinde olmasalar da taranır. Kaydetmek için GitHub token gerekir (Ayarlar). Liste reponun en üstündeki `my_symbols.json` dosyasına yazılır.
-- **Grafik:** Parmağını gezdirince açılış, yüksek, düşük, kapanış ve WT/RSI değerleri görünür.
+- **Performans:** Sinyal kuralının son 3 yıldaki sonuçları (aşağıya bak).
+- **Grafik:** Parmağını gezdirince açılış, yüksek, düşük, kapanış ve WT/RSI değerleri görünür. 50/200 günlük ortalamalar (haftalıkta 10/40 hafta) çizilir. Sinyal kartından açıldıysa ATR stop seviyesi kırmızı çizgiyle gösterilir.
+
+## Risk filtreleri (v5)
+Sinyalleri değiştirmezler. Düşüş trendindeki bir hisseye "ucuzladı" diye girmeyi zorlaştırırlar.
+- **Trend filtresi:** Fiyat 200 günlük ortalamanın (haftalıkta 40 hafta, 4S'te 200 bar) ters tarafındaysa kartta turuncu etiket çıkar. Ayarlardan: sadece etiket, puanı 15 düşür (varsayılan) ya da gizle. Sinyaller ekranında **Trend yönünde** filtresi de var. İzleme kartlarında altın/ölüm kesişimi (50/200) gösterilir.
+- **Piyasa durumu:** Sinyaller ekranının üstündeki bant. US'te SPY ve QQQ, BIST'te XU100, kriptoda BTC'nin 200 günlük ortalamaya göre durumu ve taranan sembollerin yüzde kaçının 50/200 günlük ortalamanın üstünde olduğu. Dört durum: Yükseliş, Karışık, Zayıf, Riskten kaçış. Piyasa sinyalin tersineyse puan 10 düşer (ayarlardan kapatılabilir).
+- **Bilanço uyarısı:** Önümüzdeki 7 gün içinde bilanço açıklayacak hisselerde etiket. Puan 10 düşer ya da gizlenir (ayarlanabilir). Tarihler Yahoo'dan gelir; bazı hisselerde (özellikle BIST) tarih bulunamayabilir. O zaman "bilinmiyor" yazar, yanlış tarih gösterilmez.
+- **Sektör:** Her kartta sektör etiketi. Sinyallerin ya da izleme listenin %40'tan fazlası tek sektördeyse uyarı çıkar. İzleme sekmesinde sektör dağılımı çubuğu var.
+- **Stop:** Yükselişte `kapanış − 2×ATR(14)`, düşüşte `kapanış + 2×ATR(14)`. Çarpan ayarlardan değişir. Kartta 52 haftalık zirveden uzaklık da yazar.
+
+Sektör ve bilanço bilgisi her sembol için Yahoo'dan ayrı çekilir ve `state/profiles_{piyasa}.json` dosyasında önbelleğe alınır (sektör 30 günde, bilanço tarihi 3 günde bir yenilenir; bir taramada en fazla 400 sembol). İlk taramalar bu yüzden birkaç dakika uzun sürebilir.
+
+## Sinyal performansı
+Her tam taramada `perf.py`, `config.yaml`'daki kırılım kuralını evrendeki her sembolün 3 yıllık geçmişine uygular. Kural canlı taramayla birebir aynıdır. Her sinyal için 5, 20 ve 60 bar sonraki getiri ve ATR stopuna 20 bar içinde değip değmediği ölçülür. Sonuçlar gruplara ayrılır: güçlü/zayıf, trend yönünde/tersine, endeks 200G üstünde/altındayken.
+
+Bilmen gerekenler:
+- Hesap, uygulamadaki kırılım ayarlarına göre değil, sunucudaki varsayılanlara göre yapılır.
+- Bugün işlem gören semboller kullanılır. Borsadan çıkmış veya batmış şirketler yok, bu yüzden sonuçlar gerçekte olduğundan biraz iyi görünebilir. İşlem maliyeti dahil değil.
+- Az örnekli gruplar (30'dan az) "az" olarak işaretlenir.
 
 ## Uygulamadaki ayarlar
 - **WT alpha (ana gösterge):** n1, n2, sinyal SMA, OS1/OS2/OB1/OB2 bantları, çıkıştan sonra listede tutma süresi. Kaydedince `wt_params.json` güncellenir ve tüm piyasalar yeniden taranır.
@@ -80,6 +99,8 @@ python tools/build_preview.py         # demo verisiyle tek dosyalık preview.htm
 | | |
 |---|---|
 | `scan.py` | Aşama 1 + Aşama 2 + çıktı |
+| `context.py` | Trend (50/200), ATR, zirveden uzaklık, piyasa durumu |
+| `perf.py` | Sinyal performansı (geçmiş test) |
 | `indicators.py` | WaveTrend, Supertrend, EMA, RSI |
 | `data.py` | yfinance (US, BIST), ccxt (kripto) |
 | `db.py`, `export.py` | SQLite ve uygulama JSON'ları |

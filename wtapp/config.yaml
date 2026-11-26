@@ -38,6 +38,43 @@ breakout:
   overbought_bullish_continuation: false   # true: OB listesinde yükseliş devam sinyali de ara
   oversold_bearish_continuation: false     # true: OS listesinde düşüş devam sinyali de ara
 
+# ---------- Trend filtresi (hareketli ortalamalar) ----------
+# [kısa, uzun] bar sayısı. Haftalıkta 10/40 hafta ≈ 50/200 gün.
+trend:
+  daily: [50, 200]
+  weekly: [10, 40]
+  4h: [50, 200]
+
+# ---------- Zarar durdur (ATR) ----------
+risk:
+  atr_len: 14
+  atr_mult: 2.0         # uygulamadaki varsayılan; uygulamadan değiştirilebilir
+
+# ---------- Genel piyasa durumu ----------
+regime:
+  benchmarks:           # 200 günlük ortalamaya göre bakılan endeksler
+    us: [SPY, QQQ]
+    bist: [XU100.IS]
+    crypto: [BTC]       # kriptoda evrendeki BTC paritesi kullanılır
+  history: 120          # meta.json'da tutulan günlük kayıt sayısı
+
+# ---------- Sektör ve bilanço tarihi (Yahoo) ----------
+profiles:
+  enabled: true
+  max_per_run: 400      # bir taramada en fazla kaç sembol için yeni bilgi çekilsin
+  threads: 6
+  sector_days: 30       # sektör bilgisi kaç günde bir yenilensin
+  earnings_days: 3      # bilanço tarihi kaç günde bir yenilensin
+  warn_days: 7          # uygulamadaki varsayılan uyarı süresi
+
+# ---------- Sinyal performansı (geçmiş test) ----------
+performance:
+  enabled: true
+  timeframes: [daily, weekly]
+  horizons: [5, 20, 60] # sinyalden kaç bar sonraki getiri ölçülsün
+  stop_bars: 20         # ATR stopu kaç bar içinde kontrol edilsin
+  recent: 40            # son sinyaller listesinde kaç kayıt gösterilsin
+
 # ---------- Piyasalar ----------
 markets:
   us:
