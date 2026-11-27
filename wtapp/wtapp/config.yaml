@@ -1,0 +1,342 @@
+# ============================================================
+#  WT Scanner - tüm parametreler burada
+# ============================================================
+
+db_dir: state/db         # SQLite: us.db, crypto.db, bist.db
+output_dir: state/output # CSV ve TradingView watchlist dosyaları
+data_dir: state/data     # web uygulamasının okuduğu JSON dosyaları
+export:
+  compact_bars: 150      # uygulamadaki kırılım hesabı için sembol başına bar
+  chart_bars: 400        # grafik için sembol başına bar
+
+# NOT: WaveTrend parametreleri wt_params.json dosyasından okunur (uygulama bu dosyayı günceller).
+#      Aşağıdaki değerler sadece wt_params.json yoksa kullanılır.
+
+# ---------- WaveTrend (LazyBear) ----------
+wavetrend:
+  n1: 10                # channel length
+  n2: 21                # average length
+  signal: 4             # WT2 = SMA(WT1, signal)
+  os_level1: -45        # OS1: -45 ile -53 arası
+  os_level2: -53        # OS2: -53 altı
+  ob_level1: 45         # OB1: 45 ile 53 arası
+  ob_level2: 53         # OB2: 53 üstü
+  keep_after_exit: 10   # bölgeden çıktıktan sonra kaç bar daha listede kalsın
+
+# ---------- Kırılım (Aşama 2) ----------
+breakout:
+  supertrend_atr: 10
+  supertrend_mult: 3.0
+  ema_fast: 5
+  ema_slow: 12
+  rsi_len: 14
+  lookback: 2           # Supertrend/EMA kesişimi son kaç bar içinde olmuş olmalı
+  rsi_lookback: 3       # RSI teyidi son kaç bar içinde
+  wt_cross: true        # WT1/WT2 bölge içi kesişimi tetikleyici olsun mu
+  wt_cross_lookback: 3  # WT kesişimi son kaç bar içinde
+  rsi_mode: cross       # cross = 50/30/70 kesişimi | level = RSI 50'nin doğru tarafında
+  overbought_bullish_continuation: false   # true: OB listesinde yükseliş devam sinyali de ara
+  oversold_bearish_continuation: false     # true: OS listesinde düşüş devam sinyali de ara
+
+# ---------- Trend filtresi (hareketli ortalamalar) ----------
+# [kısa, uzun] bar sayısı. Haftalıkta 10/40 hafta ≈ 50/200 gün.
+trend:
+  daily: [50, 200]
+  weekly: [10, 40]
+  4h: [50, 200]
+
+# ---------- Zarar durdur (ATR) ----------
+risk:
+  atr_len: 14
+  atr_mult: 2.0         # uygulamadaki varsayılan; uygulamadan değiştirilebilir
+
+# ---------- Genel piyasa durumu ----------
+regime:
+  benchmarks:           # 200 günlük ortalamaya göre bakılan endeksler
+    us: [SPY, QQQ]
+    bist: [XU100.IS]
+    crypto: [BTC]       # kriptoda evrendeki BTC paritesi kullanılır
+  history: 120          # meta.json'da tutulan günlük kayıt sayısı
+
+# ---------- Sektör ve bilanço tarihi (Yahoo) ----------
+profiles:
+  enabled: true
+  max_per_run: 400      # bir taramada en fazla kaç sembol için yeni bilgi çekilsin
+  threads: 6
+  sector_days: 30       # sektör bilgisi kaç günde bir yenilensin
+  earnings_days: 3      # bilanço tarihi kaç günde bir yenilensin
+  warn_days: 7          # uygulamadaki varsayılan uyarı süresi
+
+# ---------- Sinyal performansı (geçmiş test) ----------
+performance:
+  enabled: true
+  timeframes: [daily, weekly]
+  horizons: [5, 20, 60] # sinyalden kaç bar sonraki getiri ölçülsün
+  stop_bars: 20         # ATR stopu kaç bar içinde kontrol edilsin
+  recent: 40            # son sinyaller listesinde kaç kayıt gösterilsin
+
+# ---------- İşlem simülasyonu (sim.py, sadece günlük) ----------
+# Sinyali gerçekten uygulasaydık: ertesi gün açılışta al, stop / iz süren stop / süre dolunca sat.
+simulation:
+  enabled: true
+  stop_atr: 2.0         # ilk stop: giriş − 2×ATR
+  trail_atr: 3.0        # iz süren stop: girişten beri en yüksek kapanış − 3×ATR (sadece yukarı gider)
+  max_hold: 120         # en uzun tutma süresi (bar)
+  slots: 10             # portföy testinde aynı anda en fazla pozisyon (her biri portföyün 1/10'u)
+  cost_pct:             # alım + satım toplam maliyet (komisyon + makas), %
+    us: 0.1
+    bist: 0.3
+    crypto: 0.3
+  recent: 30            # son işlemler listesinde kaç kayıt gösterilsin
+
+# ---------- Ekonomik takvim (calendar.py, news.yml içinde çalışır) ----------
+# ABD verileri FRED'den (FRED_API_KEY secret'ı gerekir; anahtarsız sadece kurala göre bilinen tarihler).
+# calc: mom_yoy (aylık+yıllık % değişim), mom (aylık %), diff (önceki aya göre fark), level (değerin kendisi)
+calendar:
+  enabled: true
+  days_ahead: 21
+  refresh_hours: 6
+  history_from: "2016-01-01"
+  assets: [SPY, QQQ, ^TNX, DX-Y.NYB, GC=F, BTC-USD]     # etki analizinde bakılan varlıklar
+  tr_assets: [XU100.IS, USDTRY=X]
+  us:
+    - {id: cpi, name: "ABD TÜFE (enflasyon)", series: CPIAUCSL, core: CPILFESL, calc: mom_yoy, time: "08:30", imp: 3,
+       up: "aylık artış öncekinden yüksek", dn: "aylık artış öncekinden düşük",
+       effect: "Beklentiden yüksek enflasyon genelde faizi ve doları yükseltir; hisseleri, tahvili ve altını baskılar. Düşük gelmesi tersini yapar."}
+    - {id: nfp, name: "ABD tarım dışı istihdam", series: PAYEMS, extra: UNRATE, calc: diff, unit: "bin", time: "08:30", imp: 3,
+       up: "istihdam artışı öncekinden güçlü", dn: "istihdam artışı öncekinden zayıf",
+       effect: "Güçlü istihdam faiz indirimi beklentisini azaltır: faiz ve dolar yükselir. Hisse tepkisi ekonominin durumuna göre değişir; çok zayıf veri resesyon korkusuyla hisseleri düşürebilir."}
+    - {id: pce, name: "ABD PCE fiyat endeksi", series: PCEPI, core: PCEPILFE, calc: mom_yoy, time: "08:30", imp: 2,
+       up: "aylık artış öncekinden yüksek", dn: "aylık artış öncekinden düşük",
+       effect: "Fed'in hedeflediği enflasyon ölçüsü. Etkisi TÜFE'ye benzer ama genelde daha küçük, çünkü TÜFE'den sonra açıklanır ve büyük kısmı tahmin edilebilir."}
+    - {id: ppi, name: "ABD ÜFE (üretici fiyatları)", series: PPIFIS, calc: mom_yoy, time: "08:30", imp: 2,
+       up: "aylık artış öncekinden yüksek", dn: "aylık artış öncekinden düşük",
+       effect: "Üretici fiyatları, ileride tüketici fiyatlarına yansıyabilir. Yüksek gelmesi faiz beklentilerini yukarı itebilir."}
+    - {id: gdp, name: "ABD GSYH (büyüme)", series: A191RL1Q225SBEA, calc: level, unit: "%", time: "08:30", imp: 2,
+       up: "büyüme öncekinden hızlı", dn: "büyüme öncekinden yavaş",
+       effect: "Çeyreklik büyüme (yıllıklandırılmış). Güçlü büyüme hisseleri destekleyebilir ama faiz indirimlerini geciktirebilir."}
+    - {id: retail, name: "ABD perakende satışlar", series: RSAFS, calc: mom, time: "08:30", imp: 2,
+       up: "aylık artış öncekinden güçlü", dn: "aylık artış öncekinden zayıf",
+       effect: "Tüketici harcamaları ABD ekonomisinin yaklaşık üçte ikisi. Güçlü harcama faiz ve doları yükseltebilir."}
+    - {id: claims, name: "ABD haftalık işsizlik başvuruları", series: ICSA, calc: level, unit: "bin", div: 1000, time: "08:30", imp: 1,
+       up: "başvurular arttı (işgücü piyasası zayıflıyor)", dn: "başvurular azaldı (işgücü piyasası güçlü)",
+       effect: "Her perşembe. Tek başına genelde küçük etki yapar; birkaç hafta üst üste artış dikkat çeker."}
+    - {id: jolts, name: "ABD JOLTS açık iş ilanları", series: JTSJOL, calc: level, unit: "bin", time: "10:00", imp: 1,
+       up: "açık pozisyonlar arttı", dn: "açık pozisyonlar azaldı",
+       effect: "İşgücü talebinin göstergesi. Düşüş, ücret baskısının ve enflasyonun gevşediği şeklinde okunabilir."}
+    - {id: umich, name: "Michigan tüketici güveni", series: UMCSENT, calc: level, unit: "", time: "10:00", imp: 1,
+       up: "güven arttı", dn: "güven azaldı",
+       effect: "Tüketicilerin ekonomiye bakışı. Raporun enflasyon beklentisi kısmı da faiz piyasasını etkileyebilir."}
+  fomc:
+    name: "Fed faiz kararı (FOMC)"
+    time: "14:00"
+    imp: 3
+    effect: "Faiz kararı 14:00'te (ABD doğu saati), başkanın basın toplantısı 14:30'da. Piyasa karardan çok, gelecek toplantılara dair verilen mesajlara tepki verir."
+    # karar günleri (toplantının ikinci günü). Kaynak: federalreserve.gov/monetarypolicy/fomccalendars.htm
+    dates: [2021-01-27, 2021-03-17, 2021-04-28, 2021-06-16, 2021-07-28, 2021-09-22, 2021-11-03, 2021-12-15,
+            2022-01-26, 2022-03-16, 2022-05-04, 2022-06-15, 2022-07-27, 2022-09-21, 2022-11-02, 2022-12-14,
+            2023-02-01, 2023-03-22, 2023-05-03, 2023-06-14, 2023-07-26, 2023-09-20, 2023-11-01, 2023-12-13,
+            2024-01-31, 2024-03-20, 2024-05-01, 2024-06-12, 2024-07-31, 2024-09-18, 2024-11-07, 2024-12-18,
+            2025-01-29, 2025-03-19, 2025-05-07, 2025-06-18, 2025-07-30, 2025-09-17, 2025-10-29, 2025-12-10,
+            2026-01-28, 2026-03-18, 2026-04-29, 2026-06-17, 2026-07-29, 2026-09-16, 2026-10-28, 2026-12-09,
+            2027-01-27, 2027-03-17, 2027-04-28, 2027-06-09, 2027-07-28, 2027-09-15, 2027-11-17, 2028-01-26]
+  ism:
+    - {id: ism_m, name: "ABD ISM imalat PMI", bday: 1, time: "10:00", imp: 2,
+       effect: "50'nin üstü imalat sektöründe büyüme, altı daralma demek. Fiyat ve istihdam alt endeksleri faiz beklentilerini etkiler."}
+    - {id: ism_s, name: "ABD ISM hizmet PMI", bday: 3, time: "10:00", imp: 2,
+       effect: "Hizmet sektörü ABD ekonomisinin büyük kısmı. 50'nin altına inmesi yavaşlama sinyali sayılır."}
+  tr:
+    ppk:
+      name: "TCMB faiz kararı (PPK)"
+      time: "14:00"
+      imp: 3
+      effect: "Beklentiden sıkı karar (yüksek faiz) genelde TL'yi destekler, bankalar dışındaki hisseleri baskılayabilir; gevşek karar tersini yapar."
+      dates: [2026-12-10, 2027-01-21, 2027-03-18, 2027-04-22, 2027-06-10]
+    tufe:
+      name: "TÜİK enflasyon (TÜFE)"
+      day: 3              # her ayın 3'ü, hafta sonuna denk gelirse sonraki iş günü
+      time: "10:00"
+      imp: 3
+      effect: "Beklentiden yüksek enflasyon, TCMB'nin faizi yüksek tutma ihtimalini artırır. Kira, maaş ve emekli zamları da bu veriye bağlı."
+
+# ---------- Piyasalar arası analiz (macro.py → data/macro.json) ----------
+# kind: price (yüzde getiri), yield (faiz, baz puan değişim), level (VIX gibi endeks, yüzde)
+macro:
+  enabled: true
+  history: 10y
+  assets:
+    - {id: SPY,       short: S&P,  name: "S&P 500",                        grp: hisse}
+    - {id: QQQ,       short: NDX,  name: "Nasdaq 100",                     grp: hisse}
+    - {id: IWM,       short: RUT,  name: "Russell 2000 (küçük şirketler)", grp: hisse}
+    - {id: EFA,       short: GLŞ,  name: "Gelişmiş piyasalar (ABD dışı)",  grp: hisse}
+    - {id: EEM,       short: GOP,  name: "Gelişmekte olan piyasalar",      grp: hisse}
+    - {id: XU100.IS,  short: BIST, name: "BIST 100 (TL)",                  grp: hisse}
+    - {id: XU100USD,  short: BIST$, name: "BIST 100 (dolar bazında)",      grp: hisse, derive: [XU100.IS, USDTRY=X]}
+    - {id: ^TNX,      short: 10Y,  name: "ABD 10 yıllık faiz",             grp: faiz, kind: yield}
+    - {id: ^IRX,      short: 3A,   name: "ABD 3 aylık faiz",               grp: faiz, kind: yield}
+    - {id: TLT,       short: TLT,  name: "Uzun vadeli ABD tahvili (TLT)",  grp: faiz}
+    - {id: HYG,       short: HYG,  name: "Yüksek getirili şirket tahvili", grp: faiz}
+    - {id: DX-Y.NYB,  short: DXY,  name: "Dolar endeksi (DXY)",            grp: doviz}
+    - {id: EURUSD=X,  short: EUR,  name: "EUR/USD",                        grp: doviz}
+    - {id: USDTRY=X,  short: TRY,  name: "USD/TRY",                        grp: doviz}
+    - {id: GC=F,      short: ALT,  name: "Altın",                          grp: emtia}
+    - {id: SI=F,      short: GÜM,  name: "Gümüş",                          grp: emtia}
+    - {id: CL=F,      short: PET,  name: "Ham petrol (WTI)",               grp: emtia}
+    - {id: HG=F,      short: BAK,  name: "Bakır",                          grp: emtia}
+    - {id: NG=F,      short: GAZ,  name: "Doğal gaz",                      grp: emtia}
+    - {id: BTC-USD,   short: BTC,  name: "Bitcoin",                        grp: kripto}
+    - {id: ETH-USD,   short: ETH,  name: "Ethereum",                       grp: kripto}
+    - {id: ^VIX,      short: VIX,  name: "VIX (korku endeksi)",            grp: risk, kind: level}
+    - {id: XLK,  short: XLK,  name: "Teknoloji",           grp: sektor}
+    - {id: XLC,  short: XLC,  name: "İletişim",            grp: sektor}
+    - {id: XLY,  short: XLY,  name: "Döngüsel tüketim",    grp: sektor}
+    - {id: XLP,  short: XLP,  name: "Temel tüketim",       grp: sektor}
+    - {id: XLF,  short: XLF,  name: "Finans",              grp: sektor}
+    - {id: XLV,  short: XLV,  name: "Sağlık",              grp: sektor}
+    - {id: XLI,  short: XLI,  name: "Sanayi",              grp: sektor}
+    - {id: XLE,  short: XLE,  name: "Enerji",              grp: sektor}
+    - {id: XLB,  short: XLB,  name: "Hammadde",            grp: sektor}
+    - {id: XLU,  short: XLU,  name: "Kamu hizmetleri",     grp: sektor}
+    - {id: XLRE, short: XLRE, name: "Gayrimenkul",         grp: sektor}
+    - {id: SMH,  short: SMH,  name: "Yarı iletkenler",     grp: sektor}
+  # her varlık için ayrıca bakılan ana etkenler
+  factors: [SPY, ^TNX, DX-Y.NYB, CL=F, GC=F, BTC-USD, ^VIX]
+  # zaman içinde korelasyon grafikleri (52 haftalık kayan pencere)
+  pairs:
+    - [SPY, ^TNX]
+    - [QQQ, ^TNX]
+    - [SPY, TLT]
+    - [GC=F, DX-Y.NYB]
+    - [BTC-USD, QQQ]
+    - [BTC-USD, GC=F]
+    - [XU100USD, SPY]
+    - [XU100.IS, USDTRY=X]
+    - [EEM, DX-Y.NYB]
+    - [CL=F, SPY]
+  stock_factors: [SPY, ^TNX, DX-Y.NYB, CL=F, GC=F, BTC-USD]   # hisse kartlarında gösterilen duyarlılıklar
+
+# ---------- Sektör liderleriyle korelasyon (sectors.py) ----------
+# Her hisse kendi sektör endeksi/ETF'i ve sektörün lider hisseleriyle karşılaştırılır (günlük getiri).
+# Liste dışı kalan sektörlerde liderler, aynı sektördeki en yüksek işlem hacimli hisselerden otomatik seçilir.
+sectors:
+  enabled: true
+  window: 126              # gün (≈6 ay)
+  rel_days: 63             # sektöre göre göreli performans (≈3 ay)
+  us_etf:
+    Technology: XLK
+    Communication Services: XLC
+    Consumer Cyclical: XLY
+    Consumer Defensive: XLP
+    Financial Services: XLF
+    Healthcare: XLV
+    Industrials: XLI
+    Energy: XLE
+    Basic Materials: XLB
+    Utilities: XLU
+    Real Estate: XLRE
+  bist_index:              # Yahoo'da yoksa BIST 100 kullanılır
+    Financial Services: XBANK.IS
+    Industrials: XUSIN.IS
+    Technology: XUTEK.IS
+    default: XU100.IS
+  leaders:
+    us:
+      Technology: [NVDA, MSFT, AAPL, AVGO]
+      Communication Services: [GOOGL, META, NFLX]
+      Consumer Cyclical: [AMZN, TSLA, HD]
+      Consumer Defensive: [WMT, COST, PG]
+      Financial Services: [JPM, V, MA]
+      Healthcare: [LLY, UNH, JNJ]
+      Industrials: [GE, CAT, RTX]
+      Energy: [XOM, CVX, COP]
+      Basic Materials: [LIN, SHW, NEM]
+      Utilities: [NEE, SO, DUK]
+      Real Estate: [PLD, AMT, WELL]
+    bist:
+      Financial Services: [GARAN, AKBNK, YKBNK, ISCTR]
+      Industrials: [ASELS, THYAO, KCHOL, SAHOL]
+      Technology: [ASELS]
+      Energy: [TUPRS]
+      Basic Materials: [EREGL, SASA, KRDMD]
+      Consumer Defensive: [BIMAS, CCOLA]
+      Consumer Cyclical: [FROTO, TOASO, DOAS]
+      Communication Services: [TCELL, TTKOM]
+      Real Estate: [EKGYO]
+      Utilities: [ENJSA, AKSEN]
+  crypto_market: [BTC, ETH]      # her kripto ayrıca bunlarla karşılaştırılır
+  crypto_groups:                 # grup → baz semboller (ilk sıradakiler grup lideri sayılır)
+    Katman 1: [ETH, SOL, BNB, ADA, AVAX, TRX, TON, DOT, NEAR, SUI, APT, ATOM, ALGO]
+    Katman 2: [POL, MATIC, ARB, OP, STRK, IMX, MNT]
+    DeFi: [LINK, UNI, AAVE, MKR, LDO, CRV, PENDLE, JUP, ENA]
+    Meme: [DOGE, SHIB, PEPE, BONK, WIF, FLOKI]
+    Yapay zekâ: [TAO, FET, RENDER, WLD, AKT]
+    Ödeme: [XRP, LTC, BCH, XLM]
+    Oyun / metaverse: [SAND, MANA, AXS, GALA]
+
+# ---------- Yükseliş piyasası stratejileri (günlük, sadece alım; perf.py) ----------
+strategies:
+  enabled: true
+  live_bars: 3          # son kaç barda başlayan sinyaller uygulamada listelensin
+  max_live: 60          # strateji başına en fazla kaç sembol
+  trend_wt:             # 200G üstü ve 50G > 200G iken WT1, WT2'yi yukarı keser
+    wt_max: -20         # kesişim anında WT1 bunun altında olmalı (geri çekilme)
+  breakout:             # kapanış son 'lookback' barın en yükseği
+    lookback: 252
+    quiet: 20           # önceki 20 barda yeni zirve olmamış olmalı (ilk kırılım)
+    vol_mult: 1.5       # hacim 50 günlük ortalamanın en az bu katı
+  rs:                   # ayın ilk işlem gününde, 200G üstündekiler arasında en güçlü yüzde
+    lookback: 126       # ~6 ay
+    skip: 21            # son ~1 ay hariç
+    top_pct: 10
+    min_names: 20
+
+# ---------- Risk haberleri (news.py, ayrı workflow: news.yml) ----------
+news:
+  lookback_hours: 48      # bundan eski haberler yok sayılır
+  keep_days: 7            # uygulamada kaç günlük haber tutulsun
+  max_items: 400
+  alert_min_severity: 2   # Telegram'a gidecek en düşük önem: 1 düşük, 2 orta, 3 yüksek
+  signal_symbols: 40      # piyasa başına, sinyal veren sembollerden en fazla kaç tanesi izlensin
+  sec_contact: ""         # SEC bir iletişim adresi ister; boşsa repo adresi kullanılır
+  claude:                 # ANTHROPIC_API_KEY secret'ı varsa haberleri Claude yorumlar
+    model: claude-haiku-5-5
+    max_items: 40         # bir çalışmada en fazla kaç haber yorumlatılsın
+
+# ---------- Piyasalar ----------
+markets:
+  us:
+    enabled: true
+    history: 10y               # geçmiş test için uzun dönem (2018, 2020, 2022 düşüşleri dahil)
+    prefilter_period: 3mo      # önce kısa dönemle fiyat/hacim filtresi, uzun geçmiş sadece geçenler için
+    min_price: 5
+    min_avg_volume: 500000     # 20 günlük ortalama hacim
+    exchanges: [NASDAQ, NYSE, AMEX]
+    close_time: "16:00"
+    timezone: America/New_York
+    chunk_size: 200            # yfinance toplu indirme parça boyutu
+    intraday: true             # 4 saatlik (09:30 / 13:30 ET) gün içi tarama
+    intraday_history: 180d     # 4S için saatlik veri geçmişi
+  crypto:
+    enabled: true
+    top_n: 200
+    # Sırayla denenir. Binance ABD IP'lerini engeller (HTTP 451);
+    # ABD'den çalıştırıyorsan kraken/coinbase devreye girer.
+    exchanges:
+      - {id: binance, quote: USDT, tv_prefix: BINANCE}
+      - {id: kraken,  quote: USD,  tv_prefix: KRAKEN}
+      - {id: coinbase, quote: USD, tv_prefix: COINBASE}
+    exclude_bases: [USDT, USDC, BUSD, DAI, TUSD, FDUSD, USDP, USDE, PYUSD, EUR, EURC, GBP, TRY, WBTC, WETH, STETH]
+  bist:
+    enabled: true
+    history: 10y
+    min_avg_volume: 0
+    symbols_file: bist_symbols.txt
+    close_time: "18:10"
+    timezone: Europe/Istanbul
+    chunk_size: 100
+
+# ---------- Telegram (opsiyonel) ----------
+telegram:
+  enabled: false
+  token: ""
+  chat_id: ""

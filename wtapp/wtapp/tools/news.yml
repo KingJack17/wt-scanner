@@ -1,0 +1,62 @@
+name: news
+
+# Risk haberleri: izleme listesindeki ve sinyal veren sembollerin haberlerini tarar,
+# önemli olanları Telegram'a gönderir. Sonuçlar "news-data" dalına yazılır, uygulama oradan okur.
+on:
+  schedule:
+    - cron: "*/30 11-23 * * 1-5"   # hafta içi UTC 11:00–23:30 (NY sabah 6–7'den akşam 6–7'ye) her 30 dk
+    - cron: "15 */4 * * 0,6"       # hafta sonu 4 saatte bir
+  workflow_dispatch:
+
+permissions:
+  contents: write                  # sadece news-data dalına yazmak için
+
+concurrency:
+  group: news
+  cancel-in-progress: true
+
+jobs:
+  news:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install requests pyyaml pandas numpy yfinance
+
+      - name: Önceki haber durumunu al (news-data dalı)
+        run: |
+          mkdir -p wtapp/news_state
+          if git ls-remote --exit-code --heads origin news-data >/dev/null 2>&1; then
+            git fetch --depth 1 origin news-data
+            for f in news.json seen.json cik.json calendar.json; do
+              git show FETCH_HEAD:$f > wtapp/news_state/$f 2>/dev/null || rm -f wtapp/news_state/$f
+            done
+          fi
+
+      - name: Haberleri tara
+        working-directory: wtapp
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+        run: python news.py
+
+      - name: Sonuçları news-data dalına yaz
+        # Dal her seferinde tek bir commit olarak yeniden yazılır; repo geçmişi şişmez.
+        run: |
+          cd "$RUNNER_TEMP"
+          rm -rf nd && mkdir nd && cd nd
+          git init -q
+          git config user.name "wt-scanner"
+          git config user.email "actions@users.noreply.github.com"
+          git checkout -q --orphan news-data
+          cp "$GITHUB_WORKSPACE"/wtapp/news_state/*.json .
+          git add -A
+          git commit -q -m "haberler $(date -u +%Y-%m-%dT%H:%M)"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" news-data
