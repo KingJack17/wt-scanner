@@ -21,6 +21,7 @@ import context as CX
 import data as D
 import db as DB
 import export as X
+import macro as MX
 import perf as P
 from indicators import wavetrend, supertrend, ema, rsi, crossed_above, crossed_below, wt_zone_cross
 
@@ -290,6 +291,7 @@ def run_market(market, tfs, stage, cfg, demo):
     except Exception:
         profiles = {}
     perf_out = {}
+    sig_syms = {}
     # günlük+haftalık aynı veriden, 4 saatlik ayrı veriden gelir
     groups = [g for g in (["daily", "weekly"], ["4h"]) if any(t in tfs for t in g)]
     demo_data = D.fetch_demo(market) if demo else None
@@ -327,8 +329,25 @@ def run_market(market, tfs, stage, cfg, demo):
             else:
                 h = TF_MAP[tf][0]
                 lists = {f"{h}_{s}": DB.read_watchlist(con, f"{h}_{s}") for s in ("oversold", "overbought")}
+            live_strats = {}
+            pf = cfg.get("performance") or {}
+            if full and pf.get("enabled", True) and tf in pf.get("timeframes", ["daily", "weekly"]):
+                log.info(" Sinyal performansı ve stratejiler (%s)", tf)
+                try:
+                    perf_out[tf] = P.backtest(universe, TF_MAP[tf][1], tf, cfg, bench)
+                    live_strats = perf_out[tf].pop("live", {}) or {}
+                    b = perf_out[tf]["BULL"]["groups"]["all"]
+                    log.info("  WT: %d yükseliş, %d düşüş sinyali", b["n"], perf_out[tf]["BEAR"]["groups"]["all"]["n"])
+                    for k, v in (perf_out[tf].get("strats") or {}).items():
+                        log.info("  %s: geçmişte %d sinyal, bugün %d sembol", v["name"], v["groups"]["all"]["n"],
+                                 len(live_strats.get(k, [])))
+                except Exception as e:
+                    log.exception("  performans hesaplanamadı: %s", e)
+            strat_syms = {r["s"] for lst in live_strats.values() for r in lst}
+            if live_strats:
+                sig_syms["strat"] = [{"s": r["s"], "d": "BULL", "st": "STRONG"} for lst in live_strats.values() for r in lst]
             if pcfg.get("enabled", True):
-                need = sorted({r["symbol"] for rows in lists.values() for r in rows} | set(wfound))
+                need = sorted({r["symbol"] for rows in lists.values() for r in rows} | set(wfound) | strat_syms)
                 try:
                     D.fetch_profiles(market, need, profiles, pcfg, demo)
                 except Exception as e:
@@ -336,20 +355,12 @@ def run_market(market, tfs, stage, cfg, demo):
             X.export_market_tf(market, tf, universe, lists, cfg, watch=(wfound, wmissing),
                                live=(tf == "4h" and not demo and D.h4_live(
                                    next(iter(universe.values()))["h4"] if universe else None)),
-                               profiles=profiles)
-            pf = cfg.get("performance") or {}
-            if full and pf.get("enabled", True) and tf in pf.get("timeframes", ["daily", "weekly"]):
-                log.info(" Sinyal performansı (%s)", tf)
-                try:
-                    perf_out[tf] = P.backtest(universe, TF_MAP[tf][1], tf, cfg, bench)
-                    b = perf_out[tf]["BULL"]["groups"]["all"]
-                    log.info("  %d yükseliş sinyali, %d düşüş sinyali", b["n"], perf_out[tf]["BEAR"]["groups"]["all"]["n"])
-                except Exception as e:
-                    log.exception("  performans hesaplanamadı: %s", e)
+                               profiles=profiles, strats=live_strats)
             if stage in ("2", "both"):
                 log.info(" Aşama 2 (%s)", tf)
                 sigs = stage2(con, universe, tf, cfg)
                 report(market, tf, sigs, cfg)
+                sig_syms[tf] = [{"s": sg["symbol"], "d": sg["direction"], "st": sg["strength"]} for sg in sigs]
                 strong = [s for s in sigs if s["strength"] == "STRONG"]
                 if strong:
                     def mark(sg):
@@ -361,6 +372,8 @@ def run_market(market, tfs, stage, cfg, demo):
     export_watchlists(con, market, cfg)
     if perf_out:
         X.write_perf(market, perf_out, cfg)
+    if sig_syms:
+        X.write_signal_syms(market, sig_syms, cfg)
     if profiles:
         with open(prof_path, "w") as f:
             json.dump(profiles, f)
@@ -398,6 +411,12 @@ def main():
     os.makedirs(cfg["data_dir"], exist_ok=True)
     markets = ["us", "crypto", "bist"] if a.market == "all" else [a.market]
     tfs = {"both": ["daily", "weekly"], "all": ["daily", "weekly", "4h"]}.get(a.tf, [a.tf])
+    cfg["_demo"] = a.demo
+    if tfs != ["4h"]:   # gün içi 4S taramasında piyasalar arası analiz atlanır
+        try:
+            cfg["_fx"] = MX.run(cfg, a.demo)
+        except Exception as e:
+            log.exception("Piyasalar arası analiz başarısız: %s", e)
     failed = 0
     for m in markets:
         if not cfg["markets"][m].get("enabled", True):

@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 import pandas as pd
 
 from context import lens_for, symbol_ctx
+from macro import diversification, symbol_fx
+from sectors import SectorRef
 
 EPOCH = pd.Timestamp("1970-01-01")
 
@@ -60,7 +62,8 @@ FRAMES = {"daily": ("daily", "short"), "weekly": ("weekly", "long"), "4h": ("h4"
 
 
 def export_market_tf(market: str, tf: str, universe: dict, lists: dict, cfg: dict,
-                     watch=([], []), live: bool = False, profiles: dict | None = None):
+                     watch=([], []), live: bool = False, profiles: dict | None = None,
+                     strats: dict | None = None):
     frame, horizon = FRAMES[tf]
     intra = tf == "4h"
     ddir = cfg["data_dir"]
@@ -82,8 +85,19 @@ def export_market_tf(market: str, tf: str, universe: dict, lists: dict, cfg: dic
     out_lists["watch"] = [{"s": s, "tv": universe[s]["tv"], "c": _r(float(universe[s][frame]["close"].iloc[-1]))}
                           for s in wfound if universe.get(s, {}).get(frame) is not None and len(universe[s][frame])]
     syms |= {r["s"] for r in out_lists["watch"]}
+    strats = strats or {}
+    syms |= {r["s"] for lst in strats.values() for r in lst if universe.get(r["s"], {}).get(frame) is not None}
     ctx = {}
     profiles = profiles or {}
+    sref = None
+    if tf != "4h" and (cfg.get("sectors") or {}).get("enabled", True):
+        cache = cfg.setdefault("_sector_ref", {})
+        try:
+            sref = cache.get(market) or SectorRef(market, cfg, universe, profiles, cfg.get("_demo", False))
+            sref.profiles = profiles
+            cache[market] = sref
+        except Exception:
+            sref = None
     for s in syms:
         df = universe[s][frame]
         bars[s] = _pack(df, nc, intra)
@@ -91,6 +105,22 @@ def export_market_tf(market: str, tf: str, universe: dict, lists: dict, cfg: dic
             cx = symbol_ctx(df, tf, cfg)
         except Exception:
             cx = {}
+        F = cfg.get("_fx")
+        dd = universe[s].get("daily")
+        if F is not None and dd is not None and len(dd) > 60:
+            try:
+                fx = symbol_fx(dd["close"], F)
+                if fx:
+                    cx["fx"] = fx
+            except Exception:
+                pass
+        if sref is not None:
+            try:
+                sl = sref.ctx(s)
+                if sl:
+                    cx["sl"] = sl
+            except Exception:
+                pass
         p = profiles.get(s) or {}
         if p.get("sec"):
             cx["sec"] = p["sec"]
@@ -106,7 +136,8 @@ def export_market_tf(market: str, tf: str, universe: dict, lists: dict, cfg: dic
         "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "universe_size": len(universe), "wt": cfg["wavetrend"],
         "lists": out_lists, "bars": bars, "watch_missing": wmissing, "live": bool(live),
-        "ctx": ctx, "trend_len": list(lens_for(cfg, tf)),
+        "ctx": ctx, "trend_len": list(lens_for(cfg, tf)), "strats": strats,
+        "wdiv": _wdiv(universe, wfound),
     }
     with open(os.path.join(ddir, f"{market}_{tf}.json"), "w") as f:
         json.dump(payload, f, separators=(",", ":"))
@@ -173,3 +204,27 @@ def write_perf(market: str, perf: dict, cfg: dict):
         "generated": payload["generated"], "tfs": sorted(perf)}
     with open(path, "w") as f:
         json.dump(meta, f, indent=1)
+
+
+def write_signal_syms(market: str, sig_syms: dict, cfg: dict):
+    """Sunucudaki (varsayılan kurallı) güncel sinyallerin sembolleri. Haber taraması bunları da izler."""
+    path = os.path.join(cfg["data_dir"], f"signals_{market}.json")
+    try:
+        with open(path) as f:
+            old = json.load(f)
+    except Exception:
+        old = {"tf": {}}
+    old.setdefault("tf", {}).update(sig_syms)
+    old["market"] = market
+    old["generated"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with open(path, "w") as f:
+        json.dump(old, f, separators=(",", ":"))
+
+
+def _wdiv(universe: dict, wfound) -> dict | None:
+    try:
+        cl = {s: universe[s]["daily"]["close"] for s in wfound
+              if universe.get(s, {}).get("daily") is not None and len(universe[s]["daily"]) > 60}
+        return diversification(cl) if len(cl) >= 2 else None
+    except Exception:
+        return None
