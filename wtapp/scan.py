@@ -239,7 +239,11 @@ def market_regime(market, mcfg, universe, cfg, demo):
     log.info("  piyasa durumu: %s · %s · %%%s hisse %d günlük ortalamanın üstünde", reg["state"],
              ", ".join(f"{b['name']} {'üstünde' if b['above'] else 'altında'}" for b in states) or "endeks yok",
              br.get("p50"), ls)
-    return next(iter(benches.values()), None)
+    if not benches:
+        return None
+    name, df = next(iter(benches.items()))
+    df.attrs["name"] = name
+    return df
 
 
 # ================================================================== main
@@ -334,13 +338,22 @@ def run_market(market, tfs, stage, cfg, demo):
             if full and pf.get("enabled", True) and tf in pf.get("timeframes", ["daily", "weekly"]):
                 log.info(" Sinyal performansı ve stratejiler (%s)", tf)
                 try:
-                    perf_out[tf] = P.backtest(universe, TF_MAP[tf][1], tf, cfg, bench)
+                    perf_out[tf] = P.backtest(universe, TF_MAP[tf][1], tf, cfg, bench, market)
                     live_strats = perf_out[tf].pop("live", {}) or {}
                     b = perf_out[tf]["BULL"]["groups"]["all"]
                     log.info("  WT: %d yükseliş, %d düşüş sinyali", b["n"], perf_out[tf]["BEAR"]["groups"]["all"]["n"])
                     for k, v in (perf_out[tf].get("strats") or {}).items():
                         log.info("  %s: geçmişte %d sinyal, bugün %d sembol", v["name"], v["groups"]["all"]["n"],
                                  len(live_strats.get(k, [])))
+                    sm = perf_out[tf].get("sim")
+                    if sm:
+                        bh = sm["base"].get("bh") or {}
+                        log.info("  İşlem simülasyonu %s – %s · %s al-tut: yıllık %s%%, en kötü düşüş %s%%",
+                                 sm["start"], sm["end"], sm["bench"], bh.get("cagr"), bh.get("dd"))
+                        for k, v in sm["strats"].items():
+                            p = v["pf"].get("all") or {}
+                            log.info("   %s: %d işlem, yıllık %s%%, en kötü düşüş %s%%, piyasada %%%s",
+                                     k, p.get("n", 0), p.get("cagr"), p.get("dd"), p.get("exp"))
                 except Exception as e:
                     log.exception("  performans hesaplanamadı: %s", e)
             strat_syms = {r["s"] for lst in live_strats.values() for r in lst}

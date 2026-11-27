@@ -75,6 +75,20 @@ performance:
   stop_bars: 20         # ATR stopu kaç bar içinde kontrol edilsin
   recent: 40            # son sinyaller listesinde kaç kayıt gösterilsin
 
+# ---------- İşlem simülasyonu (sim.py, sadece günlük) ----------
+# Sinyali gerçekten uygulasaydık: ertesi gün açılışta al, stop / iz süren stop / süre dolunca sat.
+simulation:
+  enabled: true
+  stop_atr: 2.0         # ilk stop: giriş − 2×ATR
+  trail_atr: 3.0        # iz süren stop: girişten beri en yüksek kapanış − 3×ATR (sadece yukarı gider)
+  max_hold: 120         # en uzun tutma süresi (bar)
+  slots: 10             # portföy testinde aynı anda en fazla pozisyon (her biri portföyün 1/10'u)
+  cost_pct:             # alım + satım toplam maliyet (komisyon + makas), %
+    us: 0.1
+    bist: 0.3
+    crypto: 0.3
+  recent: 30            # son işlemler listesinde kaç kayıt gösterilsin
+
 # ---------- Ekonomik takvim (calendar.py, news.yml içinde çalışır) ----------
 # ABD verileri FRED'den (FRED_API_KEY secret'ı gerekir; anahtarsız sadece kurala göre bilinen tarihler).
 # calc: mom_yoy (aylık+yıllık % değişim), mom (aylık %), diff (önceki aya göre fark), level (değerin kendisi)
@@ -292,7 +306,8 @@ news:
 markets:
   us:
     enabled: true
-    history: 3y
+    history: 10y               # geçmiş test için uzun dönem (2018, 2020, 2022 düşüşleri dahil)
+    prefilter_period: 3mo      # önce kısa dönemle fiyat/hacim filtresi, uzun geçmiş sadece geçenler için
     min_price: 5
     min_avg_volume: 500000     # 20 günlük ortalama hacim
     exchanges: [NASDAQ, NYSE, AMEX]
@@ -313,7 +328,7 @@ markets:
     exclude_bases: [USDT, USDC, BUSD, DAI, TUSD, FDUSD, USDP, USDE, PYUSD, EUR, EURC, GBP, TRY, WBTC, WETH, STETH]
   bist:
     enabled: true
-    history: 3y
+    history: 10y
     min_avg_volume: 0
     symbols_file: bist_symbols.txt
     close_time: "18:10"

@@ -27,10 +27,11 @@ def fetch(cfg: dict, demo: bool = False) -> dict[str, pd.Series]:
     mc = cfg["macro"]
     if demo:
         return demo_closes(mc)
-    from data import _yf_download
+    from data import _yf_download, fix_jumps
     ids = [a["id"] for a in mc["assets"] if not a.get("derive")]
     raw = _yf_download(ids, mc.get("history", "10y"), 25)
-    closes = {k: df["close"].astype(float) for k, df in raw.items()}
+    kinds = {a["id"]: a.get("kind") for a in mc["assets"]}
+    closes = {k: (df if kinds.get(k) == "yield" else fix_jumps(df))["close"].astype(float) for k, df in raw.items()}
     for a in mc["assets"]:
         if a.get("derive"):
             x, y = a["derive"]

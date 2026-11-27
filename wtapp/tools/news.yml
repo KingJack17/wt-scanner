@@ -34,7 +34,7 @@ jobs:
           if git ls-remote --exit-code --heads origin news-data >/dev/null 2>&1; then
             git fetch --depth 1 origin news-data
             for f in news.json seen.json cik.json calendar.json; do
-              git show origin/news-data:$f > wtapp/news_state/$f 2>/dev/null || rm -f wtapp/news_state/$f
+              git show FETCH_HEAD:$f > wtapp/news_state/$f 2>/dev/null || rm -f wtapp/news_state/$f
             done
           fi
 

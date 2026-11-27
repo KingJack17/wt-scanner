@@ -8,11 +8,16 @@ Sinyal tanımı scan.py → check_breakout ile aynıdır, sadece her bar için h
 Sayılan bar sinyalin BAŞLADIĞI bardır (bir önceki barda sinyal yoksa).
 Getiri: sinyal barının kapanışından h bar sonraki kapanışa, düşüş sinyallerinde işareti ters.
 """
+import logging
+
 import numpy as np
 import pandas as pd
 
+import sim as SM
 from context import lens_for, sma, bench_above_series
 from indicators import atr, ema, rsi, supertrend, wavetrend
+
+log = logging.getLogger(__name__)
 
 
 def _cross_up(a: pd.Series, b) -> pd.Series:
@@ -174,7 +179,8 @@ def _f(v, nd=2):
     return None if v is None or pd.isna(v) else round(float(v), nd)
 
 
-def backtest(universe: dict, frame: str, tf: str, cfg: dict, bench: pd.DataFrame | None) -> dict:
+def backtest(universe: dict, frame: str, tf: str, cfg: dict, bench: pd.DataFrame | None,
+             market: str | None = None) -> dict:
     bc, wc = cfg["breakout"], cfg["wavetrend"]
     pc = cfg.get("performance") or {}
     horizons = [int(h) for h in pc.get("horizons", [5, 20, 60])]
@@ -191,6 +197,9 @@ def backtest(universe: dict, frame: str, tf: str, cfg: dict, bench: pd.DataFrame
         _, bl = lens_for(cfg, "daily")
         b_above = bench_above_series(bench, bl).dropna()
     rs_sig, rs_now = rs_matrix(universe, frame, sc) if do_strats else ({}, {})
+    sim = None
+    if tf == "daily" and SM.sim_cfg(cfg, market)["enabled"]:
+        sim = SM.Sim(cfg, market, bench, b_above, crypto=market == "crypto")
     rows = {"BULL": [], "BEAR": []}
     srows = {k: [] for k in STRATS} if do_strats else {}
     live = {k: [] for k in STRATS} if do_strats else {}
@@ -241,10 +250,13 @@ def backtest(universe: dict, frame: str, tf: str, cfg: dict, bench: pd.DataFrame
                 rec["stop"] = None
             return rec
 
+        sim_sigs = {}
         for name, dr in (("bull", "BULL"), ("bear", "BEAR")):
             sig = sf[name].to_numpy(bool)
             strong = sf[name + "_s"].to_numpy(bool)
             starts = np.flatnonzero(sig & ~np.r_[False, sig[:-1]])
+            if name == "bull":
+                sim_sigs["wt"] = starts[starts >= 30]
             for i in starts:
                 if i < 30:
                     continue
@@ -262,7 +274,9 @@ def backtest(universe: dict, frame: str, tf: str, cfg: dict, bench: pd.DataFrame
                 ss["rs"] = (rs_sig[sym], {})
             for k, (sig, det) in ss.items():
                 arr = np.asarray(sig, dtype=bool)
-                for i in np.flatnonzero(arr):
+                fi = np.flatnonzero(arr)
+                sim_sigs[k] = fi[fi >= 30]
+                for i in fi:
                     if i >= 30:
                         srows[k].append(rec_at(i, "BULL"))
                 recent = [i for i in np.flatnonzero(arr) if i >= L - live_bars]
@@ -273,6 +287,11 @@ def backtest(universe: dict, frame: str, tf: str, cfg: dict, bench: pd.DataFrame
             if sym in rs_now:
                 live["rs"].append({"s": sym, "tv": d.get("tv", sym), "c": _f(c[-1], 6), "age": 0,
                                    "det": {"rk": rs_now[sym][0], "m": rs_now[sym][1]}})
+        if sim is not None:
+            try:
+                sim.add(sym, df, a, sim_sigs)
+            except Exception as e:
+                log.debug("simülasyon %s atlandı: %s", sym, e)
 
     # ---- rastgele alım, aynı gün karşılaştırması, ilk/ikinci yarı
     big = pd.concat(base_frames) if base_frames else pd.DataFrame()
@@ -375,4 +394,9 @@ def backtest(universe: dict, frame: str, tf: str, cfg: dict, bench: pd.DataFrame
     if strats:
         res["strats"] = strats
         res["live"] = live
+    if sim is not None:
+        try:
+            res["sim"] = sim.result()
+        except Exception as e:
+            log.exception("işlem simülasyonu hesaplanamadı: %s", e)
     return res

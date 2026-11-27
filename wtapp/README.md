@@ -120,14 +120,34 @@ Uygulamada **Sinyaller** sekmesinin üstündeki seçiciden strateji değiştiril
 **Kurulum:** GitHub'da **Add file → Create new file**, dosya adı `.github/workflows/news.yml`. İçeriğe `wtapp/tools/news.yml` dosyasının içeriğini yapıştır ve **Commit changes**. Sonra **Actions → news → Run workflow** ile ilk çalışmayı başlat. Telegram secret'ları zaten varsa ek bir şey gerekmez.
 
 ## Sinyal performansı
-Her tam taramada `perf.py`, `config.yaml`'daki kırılım kuralını evrendeki her sembolün 3 yıllık geçmişine uygular. Kural canlı taramayla birebir aynıdır. Her sinyal için 5, 20 ve 60 bar sonraki getiri ve ATR stopuna 20 bar içinde değip değmediği ölçülür. Sonuçlar gruplara ayrılır: güçlü/zayıf, trend yönünde/tersine, endeks 200G üstünde/altındayken.
+Her tam taramada `perf.py`, `config.yaml`'daki kırılım kuralını evrendeki her sembolün 10 yıllık geçmişine uygular (US ve BIST; kripto borsaları daha kısa geçmiş veriyor). Kural canlı taramayla birebir aynıdır. Her sinyal için 5, 20 ve 60 bar sonraki getiri ve ATR stopuna 20 bar içinde değip değmediği ölçülür. Sonuçlar gruplara ayrılır: güçlü/zayıf, trend yönünde/tersine, endeks 200G üstünde/altındayken.
 
 **Rastgele alım karşılaştırması:** Taranan her hisse her gün alınıp aynı süre tutulsaydı ne olurdu, o da hesaplanır (tüm günler, endeks 200G üstü, altı). **Fark** sütunu, her sinyalin getirisinden aynı gün bütün hisselerin ortalama getirisini çıkarır. Böylece piyasanın genel hareketi ayıklanır ve sinyalin kendi katkısı görünür. Fark sıfıra yakınsa sinyal, o gün rastgele bir hisse almaktan daha iyi değildir.
 
 Bilmen gerekenler:
 - Hesap, uygulamadaki kırılım ayarlarına göre değil, sunucudaki varsayılanlara göre yapılır.
-- Bugün işlem gören semboller kullanılır. Borsadan çıkmış veya batmış şirketler yok, bu yüzden sonuçlar gerçekte olduğundan biraz iyi görünebilir. İşlem maliyeti dahil değil.
+- Bugün işlem gören semboller kullanılır. Borsadan çıkmış veya batmış şirketler yok, bu yüzden sonuçlar gerçekte olduğundan biraz iyi görünebilir. Bu tabloda işlem maliyeti dahil değil (İşlem testinde dahil).
 - Az örnekli gruplar (30'dan az) "az" olarak işaretlenir.
+
+## İşlem testi (Performans → İşlem testi)
+"Sinyalden 20 bar sonra" tablosu sinyalin kalitesini ölçer, stratejinin kendisini değil. Trend stratejileri kazananı uzun tutup kaybedeni erken keserek para kazandırır; bunu görmek için `sim.py` sinyalleri gerçekten uygular:
+
+- **Giriş:** sinyalden sonraki gün açılışta.
+- **İlk stop:** giriş − 2×ATR. **İz süren stop:** girişten beri en yüksek kapanış − 3×ATR, sadece yukarı gider.
+- **Süre:** en fazla 120 gün. Fiyat stopun altında açılırsa satış açılıştan.
+- **Maliyet:** alım+satım US %0,1, BIST %0,3, kripto %0,3.
+- **Portföy:** aynı anda en fazla 10 hisse, her biri paranın 1/10'u; boş yer nakitte bekler. Aynı gün fazla sinyal varsa işlem hacmi yüksek olanlar önce.
+
+Ekranda:
+- **Portföy tablosu:** her strateji için yıllık getiri, zirveden en büyük düşüş ve paranın ortalama ne kadarının hissede olduğu. Karşılaştırma satırları: endeksi al-tut ve "endeks 200G üstündeyse tut, altındaysa nakit" kuralı. Her stratejinin altında "yalnız 200G üstünde giriş" versiyonu var.
+- **Grafik:** 100 birimin zaman içinde nereye gittiği (logaritmik ölçek).
+- **Yıllara göre:** endeks ve strateji yıl yıl.
+- **İşlem başına · endekse göre:** her işlemin net getirisi eksi aynı günlerdeki endeks getirisi, endeks 200G üstü/altı ayrı; ✓ = dönemin iki yarısında da pozitif.
+- **Son işlemler:** giriş/çıkış tarihi, çıkış nedeni (stop, iz süren stop, süre doldu, açık).
+
+Ayarlar `config.yaml` → `simulation`. Temettüler (endeks dahil) ve nakdin faizi hesaba katılmaz. Bugün işlem gören hisseler kullanıldığı için batan şirketler yok.
+
+**Veri dönemi:** US ve BIST için 10 yıl (`markets.us.history`, `markets.bist.history`). US'de önce 3 aylık veriyle fiyat/hacim filtresi yapılır, 10 yıllık geçmiş sadece filtreyi geçen hisseler için indirilir; tarama süresi birkaç dakika uzayabilir. Endekslerdeki birim değişiklikleri (BIST 100'ün 2020'de iki sıfır atması) ve BIST hisselerinde Yahoo'nun düzeltmediği bedelsiz sermaye artırımları otomatik düzeltilir.
 
 ## Uygulamadaki ayarlar
 - **WT alpha (ana gösterge):** n1, n2, sinyal SMA, OS1/OS2/OB1/OB2 bantları, çıkıştan sonra listede tutma süresi. Kaydedince `wt_params.json` güncellenir ve tüm piyasalar yeniden taranır.
@@ -157,6 +177,7 @@ python tools/build_preview.py         # demo verisiyle tek dosyalık preview.htm
 | `scan.py` | Aşama 1 + Aşama 2 + çıktı |
 | `context.py` | Trend (50/200), ATR, zirveden uzaklık, piyasa durumu |
 | `perf.py` | Sinyal performansı (geçmiş test) ve yükseliş piyasası stratejileri |
+| `sim.py` | İşlem testi: stop ve çıkışlarla gerçek işlem, portföy ve endeksle karşılaştırma |
 | `macro.py` | Piyasalar arası analiz (korelasyonlar, etkenler, hisse duyarlılıkları) |
 | `sectors.py` | Sektör endeksi / ETF ve sektör liderleriyle korelasyon (hisse ve kripto) |
 | `news.py` | Risk haberleri (ayrı workflow: `.github/workflows/news.yml`, kopyası `tools/news.yml`) |

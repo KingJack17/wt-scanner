@@ -55,7 +55,7 @@ def _clean(df: pd.DataFrame) -> pd.DataFrame:
 
 
 # ------------------------------------------------------------------ yfinance (US + BIST)
-def _yf_download(tickers: list[str], period: str, chunk: int) -> dict[str, pd.DataFrame]:
+def _yf_download(tickers: list[str], period: str, chunk: int, min_len: int = 60) -> dict[str, pd.DataFrame]:
     import yfinance as yf
     out = {}
     for i in range(0, len(tickers), chunk):
@@ -75,7 +75,7 @@ def _yf_download(tickers: list[str], period: str, chunk: int) -> dict[str, pd.Da
                 df = raw[t] if isinstance(raw.columns, pd.MultiIndex) else raw
                 df = df.rename(columns=str.lower)
                 df = _clean(df)
-                if len(df) >= 60:
+                if len(df) >= min_len:
                     out[t] = df
             except KeyError:
                 pass
@@ -85,6 +85,25 @@ def _yf_download(tickers: list[str], period: str, chunk: int) -> dict[str, pd.Da
     if missing:
         log.info("  %d sembol için veri yok/eksik, atlandı", missing)
     return out
+
+
+def fix_jumps(df: pd.DataFrame, lo: float = 0.05, hi: float = 20.0) -> pd.DataFrame:
+    """Endekslerde birim değişikliği (ör. BIST 100'ün 2020'de iki sıfır atması) gibi tek günlük
+    imkânsız sıçramaları geçmişi ölçekleyerek düzeltir. Hisse verisi Yahoo'da zaten bölünmeye göre düzeltilir."""
+    if df is None or len(df) < 3 or "close" not in df:
+        return df
+    c = df["close"].astype(float)
+    r = (c / c.shift(1)).to_numpy()
+    bad = [i for i in range(1, len(r)) if pd.notna(r[i]) and (r[i] < lo or r[i] > hi)]
+    if not bad:
+        return df
+    df = df.copy()
+    cols = [k for k in ("open", "high", "low", "close") if k in df]
+    for i in bad:
+        f = r[i]
+        df.iloc[:i, [df.columns.get_loc(k) for k in cols]] *= f
+        log.info("  %s: %s tarihinde %.4g kat sıçrama düzeltildi", df.attrs.get("name", "seri"), df.index[i].date(), f)
+    return df
 
 
 def us_universe(cfg) -> list[tuple[str, str]]:
@@ -120,7 +139,26 @@ def fetch_us(cfg, symbols: list[str] | None = None) -> dict:
         uni = [u for u in uni if u[0] in keep]
     log.info("US evreni: %d sembol", len(uni))
     tvmap = dict(uni)
-    raw = _yf_download([u[0] for u in uni], cfg["history"], cfg["chunk_size"])
+    tickers = [u[0] for u in uni]
+    pre = cfg.get("prefilter_period")
+    if symbols is None and pre:
+        # Uzun geçmişi sadece fiyat/hacim filtresini geçecek hisseler için indir:
+        # önce kısa dönem (ucuz) → filtre → sonra uzun dönem. Toplam indirme 3 yıllık tek aşamayla aşağı yukarı aynı.
+        short = _yf_download(tickers, pre, cfg["chunk_size"], min_len=15)
+        keep = []
+        for s_, df in short.items():
+            try:
+                if (df["close"].iloc[-1] >= cfg["min_price"] * 0.8
+                        and df["volume"].tail(20).mean() >= cfg["min_avg_volume"] * 0.8):
+                    keep.append(s_)
+            except Exception:
+                pass
+        if len(short) >= 0.3 * len(tickers) and keep:
+            log.info("US ön filtre: %d / %d sembol uzun geçmiş (%s) için indirilecek", len(keep), len(tickers), cfg["history"])
+            tickers = keep
+        else:
+            log.warning("US ön filtre başarısız (%d sonuç), bütün liste indirilecek", len(short))
+    raw = _yf_download(tickers, cfg["history"], cfg["chunk_size"])
     out = {}
     for s, df in raw.items():
         df = _completed_daily(df, cfg["timezone"], cfg["close_time"])
@@ -220,6 +258,10 @@ def fetch_bist(cfg, symbols: list[str] | None = None) -> dict:
     for yt, df in raw.items():
         s = yt[:-3]
         df = _completed_daily(df, cfg["timezone"], cfg["close_time"])
+        # BIST'te günlük fiyat sınırı ±%10: tek günde −%40 / +%60'tan büyük hareket bedelsiz sermaye
+        # artırımı gibi Yahoo'nun düzeltmediği bir işlemdir → geçmişi ölçekle
+        df.attrs["name"] = s
+        df = fix_jumps(df, 0.6, 1.6)
         if cfg.get("min_avg_volume", 0) and df["volume"].tail(20).mean() < cfg["min_avg_volume"]:
             continue
         out[s] = {"tv": f"BIST:{s}", "daily": df, "weekly": _weekly_from_daily(df, cfg["timezone"])}
@@ -305,7 +347,7 @@ def fetch_benchmarks(market: str, mcfg: dict, names: list[str], universe: dict, 
         log.warning("Endeks verisi alınamadı: %s", e)
         return out
     for n, df in raw.items():
-        out[n.replace(".IS", "")] = _completed_daily(df, mcfg["timezone"], mcfg["close_time"])
+        out[n.replace(".IS", "")] = fix_jumps(_completed_daily(df, mcfg["timezone"], mcfg["close_time"]))
     return out
 
 
