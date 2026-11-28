@@ -108,6 +108,14 @@ WT dipten dönüş stratejisi geçmiş testte en iyi, endeks 200 günlük ortala
 
 Uygulamada **Sinyaller** sekmesinin üstündeki seçiciden strateji değiştirilir. Bu listeler her akşamki tam taramada sunucuda hesaplanır (cihazdaki kırılım ayarları etkilemez). **Performans** sekmesinin başındaki **Strateji karşılaştırması** tablosu, her stratejinin endeks 200G üstünde ve altındayken rastgele alıma göre farkını gösterir. ✓ işareti, sonucun dönemin iki yarısında da pozitif olduğu anlamına gelir. Birden fazla strateji deneyip en iyisini seçmek geçmiş sonucu olduğundan iyi gösterir; bu yüzden tek bir sayıya değil, iki yarıda da tutarlı olup olmadığına bak. Parametreler `config.yaml` → `strategies`.
 
+## Rejim stratejisi (trend / yatay) — ayrı sekme
+WaveTrend'den bağımsız, kendi modülü (`regime.py`) ve uygulamada kendi sekmesi (**Rejim**) var: bugünkü sinyaller, her hissenin durumu (yükseliş / yatay / düşüş / geçiş, kaç gündür) ve geçmiş test. Diğer sekmelere dokunmaz. Önce her hissenin kendi durumu belirlenir:
+- **Yükseliş trendi:** fiyat 200G üstünde, 50G > 200G, 200G yukarı eğimli (20 günde). Giriş: RSI(2) ilk kez 10'un altına iner (trend içinde kısa geri çekilme). Çıkış: kapanış 200G altına inerse ertesi açılışta.
+- **Yatay:** 200G 20 günde %2'den az değişmiş ve ADX 20'nin altında. Giriş: fiyat 60 günlük bandın alt %20'sinde, RSI(14) < 40 ve gün yükselişle kapanır. Çıkış: bandın üst %20'sine gelince ya da rejim düşüşe dönünce.
+- **Düşüş trendi:** fiyat 200G altında, 50G < 200G, 200G aşağı eğimli. Alım yok.
+
+Bütün girişlerde işlem testinin ATR stopları (2×ATR ilk stop, 3×ATR iz süren) da geçerli. Ayarlar `config.yaml` → `strategies.regime`.
+
 ## Risk haberleri (opsiyonel, ayrı workflow)
 İzleme listendeki ve sinyal veren sembollerin haberlerini 30 dakikada bir tarar (hafta içi NY 06:00–19:00 arası, hafta sonu 4 saatte bir). Önemli olanları Telegram'a gönderir, uygulamada da kartlarda 📰 etiketi, İzleme sekmesinin başında liste ve grafik ekranında haber olarak gösterir. **Al-sat sinyali üretmez.** Amaç hisse ihracı, yönetim değişikliği, tahmin düşürme, soruşturma, iflas riski gibi gelişmeleri kaçırmamak.
 
@@ -177,6 +185,7 @@ python tools/build_preview.py         # demo verisiyle tek dosyalık preview.htm
 | `scan.py` | Aşama 1 + Aşama 2 + çıktı |
 | `context.py` | Trend (50/200), ATR, zirveden uzaklık, piyasa durumu |
 | `perf.py` | Sinyal performansı (geçmiş test) ve yükseliş piyasası stratejileri |
+| `regime.py` | Rejim stratejisi: hisse bazında yükseliş / yatay / düşüş, giriş ve çıkış kuralları |
 | `sim.py` | İşlem testi: stop ve çıkışlarla gerçek işlem, portföy ve endeksle karşılaştırma |
 | `macro.py` | Piyasalar arası analiz (korelasyonlar, etkenler, hisse duyarlılıkları) |
 | `sectors.py` | Sektör endeksi / ETF ve sektör liderleriyle korelasyon (hisse ve kripto) |

@@ -18,7 +18,7 @@ import heapq
 import numpy as np
 import pandas as pd
 
-WHY = {"s": "stop", "t": "iz süren stop", "z": "süre doldu", "o": "açık"}
+WHY = {"s": "stop", "t": "iz süren stop", "z": "süre doldu", "k": "kural", "o": "açık"}
 
 
 def sim_cfg(cfg: dict, market: str | None) -> dict:
@@ -31,9 +31,11 @@ def sim_cfg(cfg: dict, market: str | None) -> dict:
             "slots": int(s.get("slots", 10)), "cost": float(cost), "recent": int(s.get("recent", 30))}
 
 
-def trades_for(sig_idx, o, h, l, c, a, sc: dict) -> list[tuple]:
+def trades_for(sig_idx, o, h, l, c, a, sc: dict, types=None, exits=None) -> list[tuple]:
     """Bir sembolün sinyal barlarından işlemler.
-    Döndürür: [(i sinyal barı, e giriş barı, x çıkış barı, giriş fiyatı, çıkış fiyatı, neden)]"""
+    types/exits (opsiyonel): sinyal tipine göre çıkış koşulu (bool dizisi, kapanışta doğruysa ertesi açılışta sat).
+    Döndürür: [(i sinyal barı, e giriş barı, x çıkış barı, giriş fiyatı, çıkış fiyatı, neden)]
+    neden: s=ilk stop, t=iz süren stop, z=süre, k=kural (strateji çıkışı), o=açık"""
     L = len(c)
     out, busy = [], -1
     sa, ta, mh = sc["stop_atr"], sc["trail_atr"], sc["max_hold"]
@@ -56,6 +58,19 @@ def trades_for(sig_idx, o, h, l, c, a, sc: dict) -> list[tuple]:
             # j günündeki stop: j'den ÖNCEKİ kapanışların en yükseği − trail × ATR
             stop[1:] = np.maximum(s0, np.fmax.accumulate(cl[:-1]) - ta * A)
         hit = np.flatnonzero(l[e:end] <= stop)
+        xs = None
+        if exits is not None and types is not None:
+            xs = exits.get(int(types[i]))
+        if xs is not None:
+            # kural çıkışı: j kapanışında koşul doğru → j+1 açılışında sat (stop daha önce değmediyse)
+            xj = np.flatnonzero(xs[e:end - 1])
+            if len(xj):
+                xk = int(xj[0]) + 1                      # çıkış barı (e'ye göre)
+                if not len(hit) or hit[0] >= xk:
+                    x = e + xk
+                    out.append((i, e, x, float(px), float(o[x]), "k"))
+                    busy = x
+                    continue
         if len(hit):
             k = int(hit[0])
             x = e + k
@@ -105,7 +120,7 @@ def _tstats(rows: list[dict]) -> dict | None:
     r = np.array([t["r"] for t in rows])
     w, ls = r[r > 0], r[r <= 0]
     ex = np.array([t["xb"] for t in rows if t.get("xb") is not None])
-    why = {k: round(100 * sum(t["why"] == k for t in rows) / len(rows)) for k in ("s", "t", "z")}
+    why = {k: round(100 * sum(t["why"] == k for t in rows) / len(rows)) for k in ("s", "t", "z", "k")}
     return {"n": len(rows), "win": round(float((r > 0).mean() * 100), 1), "avg": round(float(r.mean()), 2),
             "med": round(float(np.median(r)), 2), "aw": round(float(w.mean()), 2) if len(w) else None,
             "al": round(float(ls.mean()), 2) if len(ls) else None,
@@ -157,9 +172,12 @@ class Sim:
             bx = np.where(pos >= 0, bv[np.clip(pos, 0, None)], np.nan)
         used = False
         for k, si in sigs.items():
+            types = exits = None
+            if isinstance(si, dict):
+                si, types, exits = si["i"], si.get("t"), si.get("x")
             if si is None or not len(si):
                 continue
-            for (i, e, x, px, xp, why) in trades_for(si, o, h, l, c, a, self.sc):
+            for (i, e, x, px, xp, why) in trades_for(si, o, h, l, c, a, self.sc, types, exits):
                 r = (xp / px - 1) * 100 - (self.sc["cost"] if why != "o" else self.sc["cost"] / 2)
                 xb = None
                 if bx is not None and np.isfinite(bx[i]) and np.isfinite(bx[x]) and bx[i] > 0:

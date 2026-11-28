@@ -13,6 +13,7 @@ import logging
 import numpy as np
 import pandas as pd
 
+import regime as RG
 import sim as SM
 from context import lens_for, sma, bench_above_series
 from indicators import atr, ema, rsi, supertrend, wavetrend
@@ -115,6 +116,7 @@ def _fut_max(x: np.ndarray, n: int) -> np.ndarray:
 
 # ------------------------------------------------------------------ yükseliş piyasası stratejileri (günlük, sadece alım)
 STRATS = {
+    "regime": "Rejime göre (trend / yatay)",
     "trend_wt": "Trendde WT dönüşü",
     "breakout": "52 haftalık zirve kırılımı",
     "rs": "Göreli güç (6 ay)",
@@ -141,8 +143,14 @@ def strat_signals(df: pd.DataFrame, wc: dict, sc: dict) -> dict:
         vr = vol / vol.shift(1).rolling(50, min_periods=20).mean()
         bo &= vr >= float(bo_cfg.get("vol_mult", 1.5))
     d50 = (c / s50 - 1) * 100
-    return {"trend_wt": (tw.fillna(False), {"w1": wt1, "d50": d50}),
-            "breakout": (bo.fillna(False), {"vr": vr} if vr is not None else {})}
+    out = {"trend_wt": (tw.fillna(False), {"w1": wt1, "d50": d50}),
+           "breakout": (bo.fillna(False), {"vr": vr} if vr is not None else {})}
+    rc = sc.get("regime") or {}
+    if rc.get("enabled", True) and len(df) >= 220:
+        rf = RG.regime_frame(df, rc)
+        out["regime"] = (rf["sig"], rf["det"])
+        out["_regime"] = rf
+    return out
 
 
 def rs_matrix(universe: dict, frame: str, sc: dict):
@@ -197,6 +205,7 @@ def backtest(universe: dict, frame: str, tf: str, cfg: dict, bench: pd.DataFrame
         _, bl = lens_for(cfg, "daily")
         b_above = bench_above_series(bench, bl).dropna()
     rs_sig, rs_now = rs_matrix(universe, frame, sc) if do_strats else ({}, {})
+    rg_now = {}
     sim = None
     if tf == "daily" and SM.sim_cfg(cfg, market)["enabled"]:
         sim = SM.Sim(cfg, market, bench, b_above, crypto=market == "crypto")
@@ -272,10 +281,18 @@ def backtest(universe: dict, frame: str, tf: str, cfg: dict, bench: pd.DataFrame
                 ss = {}
             if sym in rs_sig:
                 ss["rs"] = (rs_sig[sym], {})
+            rf = ss.pop("_regime", None)
+            if rf is not None:
+                try:
+                    rg_now[sym] = RG.now_state(df, rf)
+                except Exception:
+                    pass
             for k, (sig, det) in ss.items():
                 arr = np.asarray(sig, dtype=bool)
                 fi = np.flatnonzero(arr)
                 sim_sigs[k] = fi[fi >= 30]
+                if k == "regime" and rf is not None:
+                    sim_sigs[k] = {"i": sim_sigs[k], "t": rf["tip"].to_numpy(int), "x": rf["x"]}
                 for i in fi:
                     if i >= 30:
                         srows[k].append(rec_at(i, "BULL"))
@@ -387,6 +404,7 @@ def backtest(universe: dict, frame: str, tf: str, cfg: dict, bench: pd.DataFrame
         strats[k] = {"name": STRATS[k], **block(rs, g, rnd_bull or {})}
     for k, lst in live.items():
         key = {"breakout": lambda r: -(r["det"].get("vr") or 0), "rs": lambda r: -(r["det"].get("rk") or 0),
+               "regime": lambda r: (r["age"], r["det"].get("tip") or 9, r["det"].get("r2") or 0),
                "trend_wt": lambda r: (r["age"], r["det"].get("w1") or 0)}[k]
         live[k] = sorted(lst, key=key)[:max_live]
     res = {"horizons": horizons, "stop_bars": sb, "atr_mult": am, "trend_len": ll,
@@ -394,6 +412,8 @@ def backtest(universe: dict, frame: str, tf: str, cfg: dict, bench: pd.DataFrame
     if strats:
         res["strats"] = strats
         res["live"] = live
+    if rg_now:
+        res["rgnow"] = rg_now
     if sim is not None:
         try:
             res["sim"] = sim.result()

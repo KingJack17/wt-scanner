@@ -147,10 +147,10 @@ main { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 12
 .sub { display: grid; gap: 8px; }
 .sub:empty { display: none; }
 .subrow { display: flex; gap: 8px; align-items: center; }
-.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: grid; grid-template-columns: repeat(5, 1fr);
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: grid; grid-template-columns: repeat(6, 1fr);
   background: rgba(13,17,22,.96); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
   border-top: 1px solid var(--line); padding: 6px 8px calc(env(safe-area-inset-bottom) + 6px); }
-.tabbar button { border: 0; background: none; color: var(--muted); display: grid; justify-items: center; gap: 3px; font-size: 11.5px; font-weight: 500; padding: 4px 0; position: relative; }
+.tabbar button { border: 0; background: none; color: var(--muted); display: grid; justify-items: center; gap: 3px; font-size: 10.5px; font-weight: 500; padding: 4px 0; position: relative; }
 .tabbar svg { width: 23px; height: 23px; }
 .tabbar button.on { color: var(--accent); }
 .tabbar .badge { position: absolute; top: 0; left: calc(50% + 6px); background: var(--bull); color: #04140d; font-style: normal; font-size: 10.5px; font-weight: 700; border-radius: 999px; padding: 1px 5px; font-family: var(--font-num); }
@@ -251,6 +251,13 @@ main { padding-bottom: calc(env(safe-area-inset-bottom) + 86px); }
 .mxchart { height: 190px; margin: 6px -4px; }
 #simChart { height: 220px; }
 .nw { white-space: nowrap; }
+.rgbar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; margin: 6px 0 10px; background: var(--raise); }
+.rgbar i { display: block; height: 100%; }
+.rglg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+.rglg button { display: flex; align-items: center; gap: 6px; background: none; border: 0; color: var(--text); font: inherit; font-size: 13px; padding: 4px 0; text-align: left; cursor: pointer; }
+.rglg i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
+.rglg b { font-family: var(--font-num); }
+.sec.rgl .sechead:first-child { margin-top: 0; }
 .sechead { display: flex; align-items: baseline; justify-content: space-between; margin: 14px 2px 4px; padding-bottom: 4px; border-bottom: 1px solid var(--line); font-size: 12.5px; font-weight: 600; color: var(--accent); text-transform: uppercase; letter-spacing: .5px; }
 .sechead b { font-weight: 500; color: var(--muted); font-family: var(--font-num); }
 .slegend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin: 2px 0 10px; }
@@ -341,6 +348,7 @@ main { padding-bottom: calc(env(safe-area-inset-bottom) + 86px); }
   <nav class="tabbar" id="tabbar" aria-label="Bölümler">
     <button data-v="signals"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 17l5-5 4 4 8-9"/><path d="M15 7h5v5"/></svg><span>Sinyaller</span><i class="badge" id="tbNew"></i></button>
     <button data-v="lists"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Listeler</span></button>
+    <button data-v="regime"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 17l5-5 4 3 4-6 5 4"/><path d="M3 21h18"/></svg><span>Rejim</span></button>
     <button data-v="macro"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></svg><span>Piyasalar</span></button>
     <button data-v="perf"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>Performans</span></button>
     <button data-v="watch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg><span>İzleme</span></button>
@@ -368,6 +376,6 @@ main { padding-bottom: calc(env(safe-area-inset-bottom) + 86px); }
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="lw.js"></script>
 <script src="ind.js?v=5"></script>
-<script src="app.js?v=14"></script>
+<script src="app.js?v=16"></script>
 </body>
 </html>

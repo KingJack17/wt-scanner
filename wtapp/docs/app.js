@@ -47,6 +47,7 @@ const UI = Object.assign({
   listTf: "daily", listSide: "oversold", listStatus: "all", wtxOnly: false, deep: false,   // listeler
   watchTf: "daily",                                         // izleme
   bySec: true,                                              // sinyalleri sektör başlıklarıyla grupla
+  rgView: "sig", rgState: "1",                              // rejim sekmesi
 }, store.get("wt_ui4", {}));
 if (UI.sigTf === "all") UI.sigTf = "daily";
 if (!UI.simSeen) { UI.perfH = "sim"; UI.simSeen = 1; }   // yeni işlem testi bir kez varsayılan açılır
@@ -269,6 +270,8 @@ function cardsHTML(cardFn) {
 // ------------------------------------------------------------ stratejiler
 const STRAT_META = {
   wt: { short: "WT dip dönüşü", name: "WT dipten dönüş" },
+  regime: { short: "Rejim", name: "Rejime göre (trend / yatay)", own: true,
+    desc: "Önce hissenin kendi durumu belirlenir. Yükseliş trendi (fiyat 200G üstünde, 50G > 200G, 200G yukarı eğimli): RSI(2) 10'un altına inince kısa geri çekilmede alım, kapanış 200G altına inerse satış. Yatay (200G düz, ADX 20 altı): fiyat 60 günlük bandın alt %20'sinde ve gün yükselişle kapanınca alım, bandın üst %20'sine gelince satış. Düşüş trendinde alım yok. Hepsinde ATR stopları da geçerli." },
   trend_wt: { short: "Trend WT", name: "Trendde WT dönüşü",
     desc: "Hisse yükseliş trendinde: fiyat 200G ortalamanın, 50G ortalama da 200G'nin üstünde. Kısa bir geri çekilmede WT1 sıfırın altındayken (−20 altı) WT2'yi yukarı kesti." },
   breakout: { short: "Zirve kırılımı", name: "52 haftalık zirve kırılımı",
@@ -276,7 +279,8 @@ const STRAT_META = {
   rs: { short: "Göreli güç", name: "Göreli güç (6 ay)",
     desc: "200G ortalamanın üstündeki hisseler arasında son 6 ayda (son ay hariç) en çok yükselen %10'luk dilim. Geçmiş testte her ayın ilk işlem günü alındığı varsayılır; liste ay içinde değişebilir." },
 };
-const stratChips = (key, cur, counts = {}) => `<div class="chips">${Object.entries(STRAT_META).map(([k, v]) =>
+const SHARED = () => Object.keys(STRAT_META).filter(k => !STRAT_META[k].own);   // Rejim kendi sekmesinde
+const stratChips = (key, cur, counts = {}) => `<div class="chips">${Object.entries(STRAT_META).filter(([, v]) => !v.own).map(([k, v]) =>
   chip(cur === k, `data-k="${key}" data-v="${k}"`, `${v.short}${counts[k] != null ? ` · ${counts[k]}` : ""}`)).join("")}</div>`;
 const COPY_BTN = `<button class="iconbtn sm" id="btnCopy" aria-label="TradingView listesini kopyala" title="TradingView listesini kopyala"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></button>`;
 
@@ -284,7 +288,16 @@ const COPY_BTN = `<button class="iconbtn sm" id="btnCopy" aria-label="TradingVie
 function renderSub() {
   const tfs = tfsOf(UI.market);
   let h = "";
-  if (UI.tab === "signals" && UI.strat !== "wt" && STRAT_META[UI.strat]) {
+  if (STRAT_META[UI.strat] && STRAT_META[UI.strat].own) UI.strat = "wt";
+  if (UI.tab === "regime") {
+    const T = PERF[UI.market] && PERF[UI.market].tf && PERF[UI.market].tf.daily, now = (T && T.rgnow) || {};
+    const ds = DS[`${UI.market}_daily`], nsig = ds && ds.strats && ds.strats.regime ? ds.strats.regime.length : null;
+    const cnt = v => Object.values(now).filter(x => x[0] === v).length;
+    h += `<div class="seg">${[["sig", `Bugünkü sinyaller${nsig != null ? `<span class="n">${nsig}</span>` : ""}`], ["list", "Hisse durumları"], ["test", "Geçmiş test"]].map(([k, l]) =>
+      `<button data-k="rgView" data-v="${k}" class="${UI.rgView === k ? "on" : ""}">${l}</button>`).join("")}</div>`;
+    if (UI.rgView === "list") h += `<div class="chips">${[[1, "Yükseliş"], [0, "Yatay"], [-1, "Düşüş"], [9, "Geçiş"]].map(([v, l]) => chip(+UI.rgState === v, `data-k="rgState" data-v="${v}"`, `${l} · ${cnt(v)}`)).join("")}</div>`;
+    if (UI.rgView !== "test") h += `<div class="subrow"><input class="search" id="search" type="search" placeholder="Sembol ara" autocomplete="off" autocapitalize="characters">${UI.rgView === "sig" ? COPY_BTN : ""}</div><div class="chips">${SEC_CHIP()}</div>`;
+  } else if (UI.tab === "signals" && UI.strat !== "wt" && STRAT_META[UI.strat]) {
     const dsd = DS[`${UI.market}_daily`], counts = {};
     if (dsd && dsd.strats) for (const k in dsd.strats) counts[k] = dsd.strats[k].length;
     h += stratChips("strat", UI.strat, counts) + `<div class="subrow"><input class="search" id="search" type="search" placeholder="Sembol ara" autocomplete="off" autocapitalize="characters">${COPY_BTN}</div><div class="chips">${SEC_CHIP()}</div>`;
@@ -320,7 +333,7 @@ function renderSub() {
     h += `<div class="chips"><span class="chiplbl">Korelasyon</span>${Object.entries(W).map(([k, v]) => chip(UI.mxWin === k, `data-k="mxWin" data-v="${k}"`, v)).join("")}</div>
       <div class="chips">${Object.entries({ all: "Tümü", ...GRP_TR }).map(([k, v]) => chip(UI.mxGrp === k, `data-k="mxGrp" data-v="${k}"`, v)).join("")}</div>`;
   } else if (UI.tab === "perf") {
-    if (!STRAT_META[UI.perfStrat]) UI.perfStrat = "wt";
+    if (!STRAT_META[UI.perfStrat] || STRAT_META[UI.perfStrat].own) UI.perfStrat = "wt";
     const isS = UI.perfStrat !== "wt";
     const ptfs = TF_ORDER.filter(tf => perfTfs(UI.market).includes(tf) && (!isS || tf === "daily"));
     if (ptfs.length && !ptfs.includes(UI.perfTf)) UI.perfTf = ptfs[0];
@@ -474,6 +487,11 @@ function stratCard(x, i) {
     if (d.w1 != null) tags.push(`<span class="tag bull">WT1 ${Math.round(d.w1)}</span>`);
     if (d.d50 != null) tags.push(`<span class="tag sector">50G'ye ${pct(d.d50)}</span>`);
   }
+  if (x.strat === "regime") {
+    tags.push(d.tip === 2 ? `<span class="tag sector">Yatay · destekten dönüş</span>` : `<span class="tag bull">Yükseliş trendi · geri çekilme</span>`);
+    if (d.tip === 2 && d.pos != null) tags.push(`<span class="tag sector">bandın %${Math.round(d.pos)} noktası</span>`);
+    if (d.tip !== 2 && d.r2 != null) tags.push(`<span class="tag sector">RSI(2) ${Math.round(d.r2)}</span>`);
+  }
   if (x.strat === "rs") {
     if (d.m != null) tags.push(`<span class="tag bull">6 ay ${pct(d.m, 0)}</span>`);
     if (d.rk != null) tags.push(`<span class="tag sector">en güçlü %${Math.max(1, Math.round(100 - d.rk))}</span>`);
@@ -609,7 +627,7 @@ async function loadPerf(m) {
 }
 function compareTable(T, H) {
   // bütün stratejiler (günlük, yükseliş): endeks 200G üstünde / altında fark + iki yarı tutarlılığı
-  const rows = [["wt", T.BULL]].concat(Object.keys(STRAT_META).filter(k => k !== "wt" && T.strats && T.strats[k]).map(k => [k, T.strats[k]]));
+  const rows = [["wt", T.BULL]].concat(SHARED().filter(k => k !== "wt" && T.strats && T.strats[k]).map(k => [k, T.strats[k]]));
   if (rows.length < 2) return "";
   const cellOf = (G, g, pre) => {
     const x = G[g] && G[g].h[H];
@@ -624,9 +642,91 @@ function compareTable(T, H) {
     </tbody></table></div></div>
     <div class="nt">Hücre: rastgele alıma göre ortalama <b>fark</b>, altında isabet ve sinyal sayısı. <span class="pos">✓</span> = o piyasa durumunda dönemin iki yarısında da fark pozitif; <span class="neg">✗</span> = en az bir yarıda değil; ? = yarılarda yeterli örnek yok. Satıra dokununca ayrıntısı açılır.</div></div>`;
 }
+// ------------------------------------------------------------ REJİM SEKMESİ (regime.py)
+const RG_TXT = { "1": ["Yükseliş trendi", "bull", "fiyat 200G üstünde, 50G > 200G, 200G yukarı eğimli"], "0": ["Yatay", "sector", "200G düz, ADX 20 altı"],
+  "-1": ["Düşüş trendi", "bear", "fiyat 200G altında, 50G < 200G, 200G aşağı eğimli"], "9": ["Geçiş", "mut", "ne net trend ne net yatay"] };
+function rgBreakdown(now, m) {
+  const n = Object.keys(now).length; if (!n) return "";
+  const cnt = v => Object.values(now).filter(x => x[0] === v).length;
+  const parts = [1, 0, -1, 9].map(v => [v, cnt(v)]);
+  const col = { "1": "var(--bull)", "0": "#5b8def", "-1": "var(--bear)", "9": "#55606e" };
+  const who = m === "crypto" ? "kripto" : "hisse";
+  return `<div class="sec"><h2>Bugün ${n} ${who} nerede</h2><div class="rgbar">${parts.map(([v, c]) => c ? `<i style="width:${(c / n * 100).toFixed(1)}%;background:${col[v]}"></i>` : "").join("")}</div>
+    <div class="rglg">${parts.map(([v, c]) => `<button data-k="rgState" data-v="${v}" data-rgl="1"><i style="background:${col[v]}"></i>${RG_TXT[v][0]} <b>%${Math.round(c / n * 100)}</b> <span class="mut">${c}</span></button>`).join("")}</div>
+    <div class="nt">Her ${who} kendi grafiğine göre sınıflanır. Yükseliş: ${RG_TXT["1"][2]}. Düşüş: ${RG_TXT["-1"][2]}. Yatay: ${RG_TXT["0"][2]}. Geçiş: ${RG_TXT["9"][2]}; strateji bunlarda işlem yapmaz.</div></div>`;
+}
+function rgRow(x) {
+  const [st, days, d200, sl, ad] = x.rg, [lbl, cls] = RG_TXT[String(st)];
+  return `<div class="prow"><b>${esc(symOf(x.row.s))}</b><span class="tag ${cls}">${lbl}</span><span class="mut">${days} gündür</span><span class="res num"><span title="200G'ye uzaklık" class="${mvCls(d200)}">200G ${pct(d200, 0)}</span><span class="mut" title="200G'nin 20 günlük eğimi">eğim ${pct(sl)}</span><span class="mut">ADX ${ad == null ? "–" : Math.round(ad)}</span></span></div>`;
+}
+function rgTest(m, T) {
+  const S = T && T.sim, X = S && S.strats && S.strats.regime;
+  let h = "";
+  if (X) {
+    const td = p => p ? `<td class="num"><b class="${mvCls(p.cagr)}">${pct(p.cagr)}</b></td><td class="num ${p.dd < 0 ? "neg" : ""}">${pct(p.dd, 0)}</td><td class="num">%${Math.round(p.exp ?? 100)}</td>` : `<td class="num mut" colspan="3">–</td>`;
+    const bn = esc(S.bench), yrs = String(yrsOf(S).toFixed(1)).replace(".", ",");
+    h += `<div class="note"><b>İşlem testi</b> · ${esc(fmtDay(S.start))} ${S.start.slice(0, 4)} – ${esc(fmtDay(S.end))} ${S.end.slice(0, 4)} (${yrs} yıl) · ${T.symbols} sembol</div>`;
+    h += `<div class="sec"><h2>Portföy · en fazla ${S.rules.slots} hisse</h2><div class="pwrap"><div class="ptable"><table class="cmp sim"><thead><tr><th></th><th>Yıllık</th><th>Düşüş</th><th>Piyasada</th></tr></thead><tbody>
+      ${S.base.bh ? `<tr class="rnd"><th>${bn} al-tut</th>${td(S.base.bh)}</tr>` : ""}${S.base.ma ? `<tr class="rnd"><th>${bn} · 200G kuralı</th>${td(S.base.ma)}</tr>` : ""}
+      <tr class="tot"><th>Rejim stratejisi</th>${td(X.pf.all)}</tr>${X.pf.up ? `<tr class="vrow"><th>↳ yalnız endeks 200G üstündeyken</th>${td(X.pf.up)}</tr>` : ""}</tbody></table></div></div>
+      <div class="nt"><b>Yıllık</b>: yıllık bileşik getiri. <b>Düşüş</b>: zirveden en büyük düşüş. <b>Piyasada</b>: paranın ortalama ne kadarı hissedeydi.</div></div>`;
+    h += `<div class="sec"><h2>100 birim nereye gitti</h2><div class="mxchart" id="simChart"></div>
+      <div class="slegend"><span><i style="background:${SIM_COL.str}"></i>Rejim</span>${X.pf.up ? `<span><i style="background:${SIM_COL.up}"></i>yalnız 200G üstü</span>` : ""}<span><i style="background:${SIM_COL.bh}"></i>${bn} al-tut</span>${S.base.ma ? `<span><i style="background:${SIM_COL.ma}"></i>${bn} 200G kuralı</span>` : ""}</div>
+      ${simInsights(S, "regime")}</div>`;
+    h += simYears(S, "regime");
+    const rec = X.recent || [];
+    if (rec.length) h += `<div class="sec"><h2>Son işlemler</h2>${rec.map(t =>
+      `<div class="prow"><span class="num mut">${esc(fmtDay(t.ed))}${t.why === "o" ? "" : ` → ${esc(fmtDay(t.xd))}`}</span><b>${esc(symOf(t.s))}</b><span class="tag ${t.why === "o" ? "new" : t.why === "s" ? "warn" : "sector"}">${SIM_WHY[t.why]}</span><span class="res num"><span class="mut">${t.hb}g</span><span class="${t.r > 0 ? "pos" : "neg"}">${pct(t.r)}</span></span></div>`).join("")}</div>`;
+  } else h += `<div class="empty">İşlem testi için yeni sürümle bir tam tarama gerekiyor.</div>`;
+  h += stratSummary(m, "regime");
+  return h;
+}
+async function renderRegime() {
+  const m = UI.market;
+  if (!tfsOf(m).includes("daily")) { ITEMS = []; $("#main").innerHTML = `<div class="empty">Bu piyasa için günlük veri yok.</div>`; return; }
+  await loadDS(m, "daily"); const P = await loadPerf(m); await loadCal();
+  if (render.sub !== false) renderSub();
+  const ds = DS[`${m}_daily`], T = P && P.tf && P.tf.daily, now = T && T.rgnow;
+  if (!now) { ITEMS = []; $("#main").innerHTML = `<div class="empty">Rejim verisi için yeni sürümle bir tam tarama gerekiyor.</div>`; return; }
+  const M = STRAT_META.regime, q = query();
+  let h = calBanner(m) + regimeHTML(m, "BULL", "regime") + rgBreakdown(now, m);
+  if (UI.rgView === "test") {
+    ITEMS = [];
+    $("#main").innerHTML = h + rgTest(m, T) + `<div class="note"><b>Kurallar:</b> ${esc(M.desc)} Yatırım tavsiyesi değildir.</div>`;
+    drawSim("regime");
+    return;
+  }
+  if (UI.rgView === "list") {
+    const st = +UI.rgState;
+    ITEMS = Object.entries(now).filter(([s, v]) => v[0] === st && (!q || s.toUpperCase().includes(q)))
+      .sort((a, b) => a[1][1] - b[1][1]).map(([s, v]) => ({ m, tf: "daily", row: { s }, rg: v }));
+    ITEMS = secSort(ITEMS, ds, m);
+    h += `<div class="note"><b>${RG_TXT[String(st)][0]}</b> · ${ITEMS.length} sembol · bu duruma en yeni girenler önce</div>`;
+    if (!ITEMS.length) h += `<div class="empty">Bu durumda sembol yok.</div>`;
+    h += `<div class="sec rgl">${cardsHTML(rgRow)}</div>`;
+    if (ITEMS.length > shown) h += `<button class="more" id="btnMore">${ITEMS.length - shown} sembol daha göster</button>`;
+    $("#main").innerHTML = h;
+    return;
+  }
+  const rows = (ds && ds.strats && ds.strats.regime) || [];
+  ITEMS = rows.filter(r => !q || r.s.toUpperCase().includes(q)).map(r => {
+    const row = { s: r.s, tv: r.tv, c: r.c };
+    return { m, tf: "daily", row, dir: "BULL", strat: "regime", age: r.age, det: r.det || {}, rk: riskOf(ds, row, "BULL", m), why: [] };
+  });
+  ITEMS = secSort(ITEMS, ds, m);
+  const nUp = ITEMS.filter(x => x.det.tip !== 2).length;
+  h += `<div class="note"><b>Bugünkü sinyaller</b> · ${ITEMS.length} sembol: ${nUp} yükseliş trendinde geri çekilme, ${ITEMS.length - nUp} yatayda destekten dönüş${ds.bar_date ? ` · son bar ${esc(ds.bar_date)}` : ""}</div>`;
+  h += stratSummary(m, "regime");
+  if (!ITEMS.length) h += `<div class="empty">Bugün kurala uyan sembol yok.</div>`;
+  h += cardsHTML(stratCard);
+  if (ITEMS.length > shown) h += `<button class="more" id="btnMore">${ITEMS.length - shown} sinyal daha göster</button>`;
+  h += `<div class="note"><b>Kurallar:</b> ${esc(M.desc)} Yatırım tavsiyesi değildir.</div>`;
+  $("#main").innerHTML = h;
+}
+
 // ------------------------------------------------------------ İŞLEM TESTİ (sim.py)
 let simChart = null;
-const SIM_WHY = { s: "stop", t: "iz süren stop", z: "süre doldu", o: "açık" };
+const SIM_WHY = { s: "stop", t: "iz süren stop", z: "süre doldu", k: "kural", o: "açık" };
 const SIM_COL = { str: "#e3b341", up: "#26b07a", bh: "#9aa4b2", ma: "#5b8def" };
 const yrsOf = S => ((Date.parse(S.end) - Date.parse(S.start)) / 3.15576e10);
 function simCons(G, pre) {
@@ -639,7 +739,7 @@ function simPfTable(S, k) {
   let rows = "";
   if (S.base.bh) rows += `<tr class="rnd"><th>${bn} al-tut</th>${td(S.base.bh)}</tr>`;
   if (S.base.ma) rows += `<tr class="rnd"><th>${bn} · 200G kuralı</th>${td(S.base.ma)}</tr>`;
-  for (const key of Object.keys(STRAT_META)) {
+  for (const key of SHARED()) {
     const X = S.strats[key]; if (!X) continue;
     const on = key === k ? "tot" : "";
     rows += `<tr data-strat="${key}" class="${on}"><th>${esc(STRAT_META[key].short)}</th>${td(X.pf.all)}</tr>`;
@@ -656,7 +756,7 @@ function simTradeTable(S) {
     const mk = c.ok === true ? `<span class="pos">✓</span>` : c.ok === false ? `<span class="neg">✗</span>` : `<span class="mut">?</span>`;
     return `<td class="num"><b class="${mvCls(x.xb)}">${pct(x.xb)}</b> ${mk}<br><span class="mut">%${Math.round(x.win)} · ${x.n}</span></td>`;
   };
-  const rows = Object.keys(STRAT_META).filter(k => S.strats[k]).map(k => {
+  const rows = SHARED().filter(k => S.strats[k]).map(k => {
     const G = S.strats[k].groups;
     return `<tr data-strat="${k}" class="${UI.perfStrat === k ? "tot" : ""}"><th>${esc(STRAT_META[k].short)}</th>${cell(G, "up", "up")}${cell(G, "dn", "dn")}</tr>`;
   }).join("");
@@ -683,7 +783,7 @@ function simInsights(S, k) {
   if (pu && p) li.push(`Sadece endeks 200G üstündeyken giriş yapılsaydı: yıllık ${pct(pu.cagr)}, en kötü düşüş ${pct(pu.dd, 0)}, piyasada %${Math.round(pu.exp)}.`);
   if (ma && bh) li.push(`Karşılaştırma için en basit kural: ${bn} 200G üstündeyken endeksi tut, altındayken nakitte bekle → yıllık ${pct(ma.cagr)}, en kötü düşüş ${pct(ma.dd, 0)} (${ma.n} alım-satım).`);
   if (A) {
-    li.push(`<b>İşlemler:</b> ${A.n} kapanmış işlem (${A.days} farklı gün, ${A.mon} farklı ay). Kazananların oranı %${Math.round(A.win)}; kazananlar ortalama ${pct(A.aw)}, kaybedenler ${pct(A.al)}${A.pf != null ? `, kâr faktörü ${String(A.pf.toFixed(2)).replace(".", ",")} (1'in üstü kârlı)` : ""}. Ortalama ${String(Math.round(A.hb))} gün tutuldu. Çıkış: stop %${A.why.s}, iz süren stop %${A.why.t}, süre doldu %${A.why.z}.${X.open ? ` Şu an ${X.open} işlem açık.` : ""}`);
+    li.push(`<b>İşlemler:</b> ${A.n} kapanmış işlem (${A.days} farklı gün, ${A.mon} farklı ay). Kazananların oranı %${Math.round(A.win)}; kazananlar ortalama ${pct(A.aw)}, kaybedenler ${pct(A.al)}${A.pf != null ? `, kâr faktörü ${String(A.pf.toFixed(2)).replace(".", ",")} (1'in üstü kârlı)` : ""}. Ortalama ${String(Math.round(A.hb))} gün tutuldu. Çıkış: stop %${A.why.s}, iz süren stop %${A.why.t}${A.why.k ? `, strateji kuralı %${A.why.k}` : ""}, süre doldu %${A.why.z}.${X.open ? ` Şu an ${X.open} işlem açık.` : ""}`);
     if (A.xb != null) li.push(`Her işlem aynı günlerdeki ${bn} getirisiyle karşılaştırıldığında ortalama fark <b>${pct(A.xb)}</b>; işlemlerin %${Math.round(A.xbw)} kadarı endeksi geçti.`);
   }
   for (const [g, lbl, pre] of [["up", "Endeks 200G üstündeyken", "up"], ["dn", "Endeks 200G altındayken", "dn"]]) {
@@ -715,11 +815,11 @@ function simHTML(T) {
   h += `<div class="note"><b>Kurallar:</b> sinyalden sonraki gün açılışta alım. İlk stop giriş fiyatının ${String(R.stop_atr).replace(".", ",")}×ATR altı. Fiyat yükseldikçe stop yukarı çekilir: girişten beri en yüksek kapanışın ${String(R.trail_atr).replace(".", ",")}×ATR altı (sadece yukarı gider). En fazla ${R.max_hold} gün tutulur. Fiyat stopun altında açılırsa satış açılıştan. Alım+satım maliyeti %${cost}. Aynı hissede açık işlem varken gelen yeni sinyal atlanır. Portföyde aynı anda en fazla ${R.slots} hisse, her biri paranın 1/${R.slots}'u; aynı gün fazla sinyal varsa işlem hacmi yüksek olanlar önce. Boşta kalan para faiz getirmez; temettüler (endeks dahil) hesaba katılmaz. Bugün işlem gören hisselerle hesaplandığı için batan şirketler yok; gerçek sonuç bundan biraz kötü olabilir. Geçmiş sonuç gelecek için garanti değildir.</div>`;
   return h;
 }
-function drawSim() {
+function drawSim(key) {
   if (simChart) { simChart.remove(); simChart = null; }
   const box = $("#simChart"), P = PERF[UI.market], S = P && P.tf && P.tf.daily && P.tf.daily.sim;
   if (!box || !S || !S.curve) return;
-  const k = S.strats[UI.perfStrat] ? UI.perfStrat : Object.keys(S.strats)[0], cv = S.curve;
+  const want = key || UI.perfStrat, k = S.strats[want] ? want : Object.keys(S.strats)[0], cv = S.curve;
   const css = getComputedStyle(document.documentElement), C = x => css.getPropertyValue(x).trim(), LW = window.LightweightCharts;
   simChart = LW.createChart(box, {
     autoSize: true, handleScroll: false, handleScale: false,
@@ -1163,6 +1263,7 @@ async function render(sub = true) {
   else if (UI.tab === "lists") await renderLists();
   else if (UI.tab === "perf") await renderPerf();
   else if (UI.tab === "macro") await renderMacro();
+  else if (UI.tab === "regime") await renderRegime();
   else await renderWatch();
   if (token !== window.__rendering) return;
 }
@@ -1515,6 +1616,8 @@ $("#main").addEventListener("click", e => {
   if (mp) { UI.mxPair = +mp.dataset.mxpair; saveUI(); render(false); return; }
   const mx = e.target.closest("[data-mx]");
   if (mx) { UI.mxOpen = UI.mxOpen === mx.dataset.mx ? "" : mx.dataset.mx; saveUI(); render(false); return; }
+  const rl = e.target.closest("[data-rgl]");
+  if (rl) { UI.rgState = rl.dataset.v; UI.rgView = "list"; shown = 120; saveUI(); render(); return; }
   const st = e.target.closest("tr[data-strat]");
   if (st) { UI.perfStrat = st.dataset.strat; if (UI.perfStrat !== "wt") UI.perfTf = "daily"; saveUI(); render(); return; }
   const c = e.target.closest(".card[data-i]"); if (c) openChart(ITEMS[+c.dataset.i]);
