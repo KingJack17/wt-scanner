@@ -116,7 +116,7 @@ def _fut_max(x: np.ndarray, n: int) -> np.ndarray:
 
 # ------------------------------------------------------------------ yükseliş piyasası stratejileri (günlük, sadece alım)
 STRATS = {
-    "regime": "Rejime göre (trend / yatay)",
+    "regime": "Supertrend dönüşü",
     "trend_wt": "Trendde WT dönüşü",
     "breakout": "52 haftalık zirve kırılımı",
     "rs": "Göreli güç (6 ay)",
@@ -406,7 +406,7 @@ def backtest(universe: dict, frame: str, tf: str, cfg: dict, bench: pd.DataFrame
         strats[k] = {"name": STRATS[k], **block(rs, g, rnd_bull or {})}
     for k, lst in live.items():
         key = {"breakout": lambda r: -(r["det"].get("vr") or 0), "rs": lambda r: -(r["det"].get("rk") or 0),
-               "regime": lambda r: (r["age"], r["det"].get("tip") or 9, r["det"].get("r2") or 0),
+               "regime": lambda r: (r["age"], -(r["det"].get("adx") or 0)),
                "trend_wt": lambda r: (r["age"], r["det"].get("w1") or 0)}[k]
         live[k] = sorted(lst, key=key)[:max_live]
     res = {"horizons": horizons, "stop_bars": sb, "atr_mult": am, "trend_len": ll,
