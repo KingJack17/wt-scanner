@@ -251,6 +251,7 @@ main { padding-bottom: calc(env(safe-area-inset-bottom) + 86px); }
 .mxchart { height: 190px; margin: 6px -4px; }
 #simChart { height: 220px; }
 .nw { white-space: nowrap; }
+.legend .rgsw { height: 10px; width: 12px; border-radius: 2px; }
 .rgbar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; margin: 6px 0 10px; background: var(--raise); }
 .rgbar i { display: block; height: 100%; }
 .rglg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
@@ -258,6 +259,10 @@ main { padding-bottom: calc(env(safe-area-inset-bottom) + 86px); }
 .rglg i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
 .rglg b { font-family: var(--font-num); }
 .sec.rgl .sechead:first-child { margin-top: 0; }
+.card.rgcard { display: block; width: 100%; padding: 0 2px; margin: 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; text-align: left; box-shadow: none; }
+.card.rgcard::before { display: none; }
+.card.rgcard .prow { border: 0; }
+.card.rgcard:active { background: var(--raise); }
 .sechead { display: flex; align-items: baseline; justify-content: space-between; margin: 14px 2px 4px; padding-bottom: 4px; border-bottom: 1px solid var(--line); font-size: 12.5px; font-weight: 600; color: var(--accent); text-transform: uppercase; letter-spacing: .5px; }
 .sechead b { font-weight: 500; color: var(--muted); font-family: var(--font-num); }
 .slegend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin: 2px 0 10px; }
@@ -376,6 +381,6 @@ main { padding-bottom: calc(env(safe-area-inset-bottom) + 86px); }
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="lw.js"></script>
 <script src="ind.js?v=5"></script>
-<script src="app.js?v=16"></script>
+<script src="app.js?v=20"></script>
 </body>
 </html>

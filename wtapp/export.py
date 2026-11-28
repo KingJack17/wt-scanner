@@ -32,7 +32,7 @@ def _r(x: float) -> float:
     return round(float(x), nd)
 
 
-def _pack(df: pd.DataFrame, n: int, intraday: bool = False) -> dict:
+def _pack(df: pd.DataFrame, n: int, intraday: bool = False, rg: pd.Series | None = None) -> dict:
     df = df.tail(n)
     idx = pd.to_datetime(df.index)
     if intraday:  # New York duvar saati, saniye (grafik saatleri ET gösterir)
@@ -48,6 +48,9 @@ def _pack(df: pd.DataFrame, n: int, intraday: bool = False) -> dict:
     }
     if intraday:
         out["u"] = "s"
+    if rg is not None:
+        # rejim geçmişi: 1 yükseliş, 0 yatay, -1 düşüş, 9 geçiş (tarihe göre hizalı)
+        out["rg"] = [int(v) for v in rg.reindex(df.index).fillna(9).astype(int)]
     return out
 
 
@@ -74,6 +77,7 @@ def export_market_tf(market: str, tf: str, universe: dict, lists: dict, cfg: dic
     os.makedirs(bars_dir, exist_ok=True)
 
     out_lists, bars, syms = {}, {}, set()
+    rgh = (cfg.get("_rg_hist") or {}).get(market, {}) if tf == "daily" else {}
     bar_date = None
     for side in ("oversold", "overbought"):
         rows = lists.get(f"{horizon}_{side}", [])
@@ -129,10 +133,28 @@ def export_market_tf(market: str, tf: str, universe: dict, lists: dict, cfg: dic
             cx["erk"] = bool(p.get("er_t"))   # bilgi hiç çekildi mi
         ctx[s] = cx
         with open(os.path.join(bars_dir, _safe(s) + ".json"), "w") as f:
-            json.dump(_pack(df, nchart, intra), f, separators=(",", ":"))
+            json.dump(_pack(df, nchart, intra, rgh.get(s)), f, separators=(",", ":"))
+
+    # Rejim sekmesi: günlükte bütün semboller grafikte açılabilsin + sektör/TradingView adı
+    allmap = {}
+    if tf == "daily" and ex.get("all_bars", True):
+        for s, d in universe.items():
+            df = d.get(frame)
+            if df is None or not len(df):
+                continue
+            sec = (profiles.get(s) or {}).get("sec")
+            if market == "crypto" and sref is not None and not sec:
+                try:
+                    sec = (sref.ctx(s) or {}).get("sec")
+                except Exception:
+                    sec = None
+            allmap[s] = [d.get("tv", s), sec]
+            if s not in syms:
+                with open(os.path.join(bars_dir, _safe(s) + ".json"), "w") as f:
+                    json.dump(_pack(df, nchart, intra, rgh.get(s)), f, separators=(",", ":"))
 
     payload = {
-        "market": market, "tf": tf, "bar_date": bar_date,
+        "market": market, "tf": tf, "bar_date": bar_date, "all": allmap,
         "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "universe_size": len(universe), "wt": cfg["wavetrend"],
         "lists": out_lists, "bars": bars, "watch_missing": wmissing, "live": bool(live),

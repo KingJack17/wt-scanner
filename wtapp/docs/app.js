@@ -245,9 +245,9 @@ function sectorMix(syms, ds) {
 // ------------------------------------------------------------ sektöre göre gruplama
 const SEC_CHIP = () => chip(UI.bySec, 'data-t="bySec"', "Sektöre göre");
 function secLabel(m, ds, s) {
-  const cx = ctxOf(ds, s);
-  if (m === "crypto") return (cx.sl && cx.sl.sec) || "Diğer kriptolar";
-  return secName(cx.sec) || "Sektörü bilinmeyen";
+  const cx = ctxOf(ds, s), al = ds && ds.all && ds.all[s];
+  if (m === "crypto") return (cx.sl && cx.sl.sec) || (al && al[1]) || "Diğer kriptolar";
+  return secName(cx.sec || (al && al[1])) || "Sektörü bilinmeyen";
 }
 /** ITEMS'ı sektör gruplarına göre sıralar (kalabalık sektör önce, grup içinde mevcut sıra korunur) */
 function secSort(items, ds, m) {
@@ -296,7 +296,7 @@ function renderSub() {
     h += `<div class="seg">${[["sig", `Bugünkü sinyaller${nsig != null ? `<span class="n">${nsig}</span>` : ""}`], ["list", "Hisse durumları"], ["test", "Geçmiş test"]].map(([k, l]) =>
       `<button data-k="rgView" data-v="${k}" class="${UI.rgView === k ? "on" : ""}">${l}</button>`).join("")}</div>`;
     if (UI.rgView === "list") h += `<div class="chips">${[[1, "Yükseliş"], [0, "Yatay"], [-1, "Düşüş"], [9, "Geçiş"]].map(([v, l]) => chip(+UI.rgState === v, `data-k="rgState" data-v="${v}"`, `${l} · ${cnt(v)}`)).join("")}</div>`;
-    if (UI.rgView !== "test") h += `<div class="subrow"><input class="search" id="search" type="search" placeholder="Sembol ara" autocomplete="off" autocapitalize="characters">${UI.rgView === "sig" ? COPY_BTN : ""}</div><div class="chips">${SEC_CHIP()}</div>`;
+    if (UI.rgView !== "test") h += `<div class="subrow"><input class="search" id="search" type="search" placeholder="${UI.rgView === "list" ? "Sembol ara (bütün durumlarda)" : "Sembol ara"}" autocomplete="off" autocapitalize="characters">${UI.rgView === "sig" ? COPY_BTN : ""}</div><div class="chips">${SEC_CHIP()}</div>`;
   } else if (UI.tab === "signals" && UI.strat !== "wt" && STRAT_META[UI.strat]) {
     const dsd = DS[`${UI.market}_daily`], counts = {};
     if (dsd && dsd.strats) for (const k in dsd.strats) counts[k] = dsd.strats[k].length;
@@ -655,9 +655,9 @@ function rgBreakdown(now, m) {
     <div class="rglg">${parts.map(([v, c]) => `<button data-k="rgState" data-v="${v}" data-rgl="1"><i style="background:${col[v]}"></i>${RG_TXT[v][0]} <b>%${Math.round(c / n * 100)}</b> <span class="mut">${c}</span></button>`).join("")}</div>
     <div class="nt">Her ${who} kendi grafiğine göre sınıflanır. Yükseliş: ${RG_TXT["1"][2]}. Düşüş: ${RG_TXT["-1"][2]}. Yatay: ${RG_TXT["0"][2]}. Geçiş: ${RG_TXT["9"][2]}; strateji bunlarda işlem yapmaz.</div></div>`;
 }
-function rgRow(x) {
+function rgRow(x, i) {
   const [st, days, d200, sl, ad] = x.rg, [lbl, cls] = RG_TXT[String(st)];
-  return `<div class="prow"><b>${esc(symOf(x.row.s))}</b><span class="tag ${cls}">${lbl}</span><span class="mut">${days} gündür</span><span class="res num"><span title="200G'ye uzaklık" class="${mvCls(d200)}">200G ${pct(d200, 0)}</span><span class="mut" title="200G'nin 20 günlük eğimi">eğim ${pct(sl)}</span><span class="mut">ADX ${ad == null ? "–" : Math.round(ad)}</span></span></div>`;
+  return `<button class="card rgcard" data-i="${i}"><div class="prow"><b>${esc(symOf(x.row.s))}</b><span class="tag ${cls}">${lbl}</span><span class="mut">${days} gündür</span><span class="res num"><span title="200G'ye uzaklık" class="${mvCls(d200)}">200G ${pct(d200, 0)}</span><span class="mut" title="200G'nin 20 günlük eğimi">eğim ${pct(sl)}</span><span class="mut">ADX ${ad == null ? "–" : Math.round(ad)}</span></span></div></button>`;
 }
 function rgTest(m, T) {
   const S = T && T.sim, X = S && S.strats && S.strats.regime;
@@ -697,13 +697,26 @@ async function renderRegime() {
     return;
   }
   if (UI.rgView === "list") {
-    const st = +UI.rgState;
-    ITEMS = Object.entries(now).filter(([s, v]) => v[0] === st && (!q || s.toUpperCase().includes(q)))
-      .sort((a, b) => a[1][1] - b[1][1]).map(([s, v]) => ({ m, tf: "daily", row: { s }, rg: v }));
-    ITEMS = secSort(ITEMS, ds, m);
-    h += `<div class="note"><b>${RG_TXT[String(st)][0]}</b> · ${ITEMS.length} sembol · bu duruma en yeni girenler önce</div>`;
-    if (!ITEMS.length) h += `<div class="empty">Bu durumda sembol yok.</div>`;
-    h += `<div class="sec rgl">${cardsHTML(rgRow)}</div>`;
+    const st = +UI.rgState, al = (ds && ds.all) || {};
+    // arama varsa durumdan bağımsız: bütün semboller içinde (sembol adı ya da TradingView adı)
+    const hit = s => { const tv = (al[s] && al[s][0]) || ""; return symOf(s).toUpperCase().includes(q) || tv.toUpperCase().includes(q); };
+    const order = { "1": 0, "0": 1, "9": 2, "-1": 3 };
+    ITEMS = Object.entries(now).filter(([s, v]) => q ? hit(s) : v[0] === st)
+      .sort((a, b) => q ? (symOf(a[0]).toUpperCase().startsWith(q) ? 0 : 1) - (symOf(b[0]).toUpperCase().startsWith(q) ? 0 : 1) || order[a[1][0]] - order[b[1][0]] || a[0].localeCompare(b[0]) : a[1][1] - b[1][1])
+      .map(([s, v]) => ({ m, tf: "daily", row: { s, tv: (al[s] && al[s][0]) || s }, rg: v, rgChart: true }));
+    if (!q) ITEMS = secSort(ITEMS, ds, m);
+    else ITEMS.forEach(x => { delete x._sec; });
+    if (q) {
+      const by = v => ITEMS.filter(x => x.rg[0] === v).length;
+      h += `<div class="note"><b>Arama: “${esc(q)}”</b> · ${ITEMS.length} sonuç, bütün durumlarda${ITEMS.length ? ` · yükseliş ${by(1)}, yatay ${by(0)}, geçiş ${by(9)}, düşüş ${by(-1)}` : ""}. Satıra dokununca grafik açılır.</div>`;
+      if (!ITEMS.length) h += `<div class="empty">“${esc(q)}” ile eşleşen sembol yok.</div>`;
+    } else {
+      h += `<div class="note"><b>${RG_TXT[String(st)][0]}</b> · ${ITEMS.length} sembol · bu duruma en yeni girenler önce · satıra dokununca grafik açılır</div>`;
+      if (!ITEMS.length) h += `<div class="empty">Bu durumda sembol yok.</div>`;
+    }
+    const keep = UI.bySec; if (q) UI.bySec = false;
+    const body = cardsHTML(rgRow); UI.bySec = keep;
+    h += `<div class="sec rgl">${body}</div>`;
     if (ITEMS.length > shown) h += `<button class="more" id="btnMore">${ITEMS.length - shown} sembol daha göster</button>`;
     $("#main").innerHTML = h;
     return;
@@ -711,7 +724,7 @@ async function renderRegime() {
   const rows = (ds && ds.strats && ds.strats.regime) || [];
   ITEMS = rows.filter(r => !q || r.s.toUpperCase().includes(q)).map(r => {
     const row = { s: r.s, tv: r.tv, c: r.c };
-    return { m, tf: "daily", row, dir: "BULL", strat: "regime", age: r.age, det: r.det || {}, rk: riskOf(ds, row, "BULL", m), why: [] };
+    return { m, tf: "daily", row, dir: "BULL", strat: "regime", age: r.age, det: r.det || {}, rk: riskOf(ds, row, "BULL", m), why: [], rgChart: true };
   });
   ITEMS = secSort(ITEMS, ds, m);
   const nUp = ITEMS.filter(x => x.det.tip !== 2).length;
@@ -1315,6 +1328,26 @@ function drawChart(box, b, ds, tf, x = {}) {
     localization: { locale: "tr-TR" },
   });
   const bull = C("--bull"), bear = C("--bear"), acc = C("--accent");
+  // Rejim sekmesinden açıldıysa: arka plan rejime göre renkli (Ichimoku bulutu gibi bantlar)
+  const rgOn = !!(x && x.rgChart && b.rg && b.rg.length === T.length);
+  if (rgOn) {
+    // her kesintisiz dönem (segment) ayrı bir alan; bir sonraki segmentin ilk barına kadar uzar ki bantlar birleşsin
+    const RGC = { "1": "rgba(38,176,122,.17)", "-1": "rgba(236,91,86,.17)", "0": "rgba(154,164,178,.17)" }, rg = b.rg;
+    let st = 0;
+    for (let i = 1; i <= rg.length; i++) {
+      if (i < rg.length && rg[i] === rg[st]) continue;
+      const v = rg[st];
+      if (RGC[v]) {
+        const a = chart.addSeries(LW.AreaSeries, { priceScaleId: "rgbg", lineColor: "rgba(0,0,0,0)", lineWidth: 1, topColor: RGC[v], bottomColor: RGC[v],
+          priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+          autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 1 } }) }, 0);
+        const end = Math.min(i, rg.length - 1);
+        a.setData(T.slice(st, end + 1).map(t => ({ time: t, value: 1 })));
+      }
+      st = i;
+    }
+    chart.priceScale("rgbg").applyOptions({ scaleMargins: { top: 0, bottom: 0 }, visible: false });
+  }
   const candle = chart.addSeries(LW.CandlestickSeries, {
     upColor: bull, downColor: bear, borderUpColor: bull, borderDownColor: bear, wickUpColor: bull, wickDownColor: bear,
     priceLineVisible: true, priceLineStyle: 2,
@@ -1413,6 +1446,22 @@ function drawChart(box, b, ds, tf, x = {}) {
   if (hasS) lg.push(`<span><i class="sw" style="background:rgba(200,206,214,.55)"></i> ${shortName(tf, ds)} ort.</span>`);
   if (hasL) lg.push(`<span><i class="sw" style="background:#e4e8ee"></i> ${trendName(tf, ds)} ort.</span>`);
   if (rk && rk.stop) lg.push(`<span><i class="sw" style="background:${bear}"></i> Stop ${fmtPx(rk.stop.px)}</span>`);
+  let rgInfo = "";
+  if (rgOn) {
+    lg.unshift(`<span><i class="sw rgsw" style="background:rgba(38,176,122,.55)"></i> yükseliş</span><span><i class="sw rgsw" style="background:rgba(236,91,86,.55)"></i> düşüş</span><span><i class="sw rgsw" style="background:rgba(154,164,178,.55)"></i> yatay</span><span><i class="sw rgsw" style="background:transparent;border:1px solid var(--line)"></i> geçiş</span>`);
+    const NM = { "1": "yükseliş", "0": "yatay", "-1": "düşüş", "9": "geçiş" }, rg = b.rg, ch = [];
+    for (let i = 1; i < rg.length; i++) if (rg[i] !== rg[i - 1]) ch.push(i);
+    const cur = rg[rg.length - 1], last = ch.length ? ch[ch.length - 1] : 0;
+    const days = rg.length - last, D = i => esc(fmtTime(T[i], intra));
+    // kısa kesintileri (5 işlem gününden az) atlayarak asıl başlangıç
+    let s0 = last;
+    while (s0 > 0) {
+      let j = s0 - 1; const pv = rg[j]; while (j > 0 && rg[j - 1] === pv) j--;
+      if (pv !== cur && s0 - j < 5 && j > 0 && rg[j - 1] === cur) { s0 = j - 1; while (s0 > 0 && rg[s0 - 1] === cur) s0--; } else break;
+    }
+    const realTxt = s0 < last ? ` Arada kısa kesintiler oldu; ${NM[cur]} asıl ${D(s0)} tarihinde başladı (${rg.length - s0} işlem günü).` : "";
+    rgInfo = `<div class="cinfo"><b>Rejim:</b> şu an <b>${NM[cur]}</b>${ch.length ? `, ${D(last)} tarihinden beri (${days} işlem günü; önce ${NM[rg[last - 1]]}).${realTxt}` : ` (grafikteki dönemin tamamında).`} Grafikteki 400 günde ${ch.length} kez durum değişti.</div>`;
+  }
   const cx = ctxOf(ds, x && x.row ? x.row.s : ""), info = [];
   if (cx.sec) info.push(esc(secName(cx.sec)));
   if (x && x.m !== "crypto" && x.row) { const ed = daysTo(cx.er); info.push(cx.er && ed >= 0 ? `Bilanço ${esc(fmtDay(cx.er))} (${ed === 0 ? "bugün" : `${ed} gün`})` : "Bilanço tarihi bilinmiyor"); }
@@ -1421,7 +1470,7 @@ function drawChart(box, b, ds, tf, x = {}) {
   const slp = slParts(cx, (x && x.m) || UI.market)[0];
   const fxl = cx.fx ? Object.entries(cx.fx).map(([k, v]) => `${esc(FX_NAME[k] || k)} <b class="${corrCls(v[0])}">${fmtCorr(v[0])}</b>${k === "SPY" && v[1] != null ? ` (beta ${fmtBeta(v[1])})` : ""}`) : [];
   const cn = x && x.row ? newsFor(x.m || UI.market, x.row.s, 7) : [];
-  $("#chartInfo").innerHTML = `<div class="legend">${lg.join("")}</div>${info.length ? `<div class="cinfo">${info.join(" · ")}</div>` : ""}${fxl.length ? `<div class="cinfo">Korelasyon (1 yıl, haftalık): ${fxl.join(" · ")}</div>` : ""}${slp ? `<div class="cinfo">${slp.head} (6 ay, günlük): ${slp.p.join(" · ")}</div>` : ""}${cn.length ? `<div class="cnews">${cn.slice(0, 5).map(n => newsRow(n, false)).join("")}</div>` : ""}
+  $("#chartInfo").innerHTML = `<div class="legend">${lg.join("")}</div>${rgInfo}${info.length ? `<div class="cinfo">${info.join(" · ")}</div>` : ""}${fxl.length ? `<div class="cinfo">Korelasyon (1 yıl, haftalık): ${fxl.join(" · ")}</div>` : ""}${slp ? `<div class="cinfo">${slp.head} (6 ay, günlük): ${slp.p.join(" · ")}</div>` : ""}${cn.length ? `<div class="cnews">${cn.slice(0, 5).map(n => newsRow(n, false)).join("")}</div>` : ""}
     <div>Bar fiyatlarını görmek için parmağını grafikte gezdir. Oklar yalnızca WT bölgesindeyken ya da çıktıktan sonraki ${wt.keep_after_exit} bar içinde gösterilir.</div>`;
 }
 

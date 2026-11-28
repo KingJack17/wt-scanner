@@ -206,6 +206,7 @@ def backtest(universe: dict, frame: str, tf: str, cfg: dict, bench: pd.DataFrame
         b_above = bench_above_series(bench, bl).dropna()
     rs_sig, rs_now = rs_matrix(universe, frame, sc) if do_strats else ({}, {})
     rg_now = {}
+    rg_hist = cfg.setdefault("_rg_hist", {}).setdefault(market or "", {}) if tf == "daily" else {}
     sim = None
     if tf == "daily" and SM.sim_cfg(cfg, market)["enabled"]:
         sim = SM.Sim(cfg, market, bench, b_above, crypto=market == "crypto")
@@ -284,6 +285,7 @@ def backtest(universe: dict, frame: str, tf: str, cfg: dict, bench: pd.DataFrame
             rf = ss.pop("_regime", None)
             if rf is not None:
                 try:
+                    rg_hist[sym] = rf["state"].astype("int8")   # grafikte arka plan rengi için (export)
                     rg_now[sym] = RG.now_state(df, rf)
                 except Exception:
                     pass

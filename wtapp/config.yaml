@@ -8,6 +8,7 @@ data_dir: state/data     # web uygulamasının okuduğu JSON dosyaları
 export:
   compact_bars: 150      # uygulamadaki kırılım hesabı için sembol başına bar
   chart_bars: 400        # grafik için sembol başına bar
+  all_bars: true         # günlükte bütün sembollerin grafiği (Rejim sekmesinde her hisse açılabilsin)
 
 # NOT: WaveTrend parametreleri wt_params.json dosyasından okunur (uygulama bu dosyayı günceller).
 #      Aşağıdaki değerler sadece wt_params.json yoksa kullanılır.
