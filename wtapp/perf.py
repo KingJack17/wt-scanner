@@ -116,7 +116,7 @@ def _fut_max(x: np.ndarray, n: int) -> np.ndarray:
 
 # ------------------------------------------------------------------ yükseliş piyasası stratejileri (günlük, sadece alım)
 STRATS = {
-    "regime": "Supertrend dönüşü",
+    "regime": "Rejime göre (ADX + EMA)",
     "trend_wt": "Trendde WT dönüşü",
     "breakout": "52 haftalık zirve kırılımı",
     "rs": "Göreli güç (6 ay)",
@@ -294,9 +294,10 @@ def backtest(universe: dict, frame: str, tf: str, cfg: dict, bench: pd.DataFrame
                 fi = np.flatnonzero(arr)
                 sim_sigs[k] = fi[fi >= 30]
                 if k == "regime" and rf is not None:
-                    sim_sigs[k] = {"i": sim_sigs[k], "t": rf["tip"].to_numpy(int), "x": rf["x"]}
+                    sim_sigs[k] = {"i": sim_sigs[k], "t": rf["tip"].to_numpy(int), "x": rf["x"], "spec": rf["spec"]}
+                tips = rf["tip"].to_numpy(int) if (k == "regime" and rf is not None) else None
                 for i in fi:
-                    if i >= 30:
+                    if i >= 30 and (tips is None or tips[i] != 2):     # bar sonrası tabloda sadece alımlar
                         srows[k].append(rec_at(i, "BULL"))
                 recent = [i for i in np.flatnonzero(arr) if i >= L - live_bars]
                 if recent and k != "rs":

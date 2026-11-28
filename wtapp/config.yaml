@@ -279,12 +279,12 @@ strategies:
   enabled: true
   live_bars: 3          # son kaç barda başlayan sinyaller uygulamada listelensin
   max_live: 60          # strateji başına en fazla kaç sembol
-  regime:               # Supertrend taraması (uygulamada "Supertrend" sekmesi)
+  regime:               # Rejime göre strateji (ADX 14 + EMA 20/50) — uygulamada "Rejim" sekmesi
     enabled: true
-    st_atr: 10          # Supertrend ATR periyodu
-    st_mult: 3.0        # Supertrend çarpanı
-    flat_adx: 20        # ADX bunun altındaysa "yatay" (gri) sayılır
-    min_adx: 0          # sinyal için en düşük ADX (0 = filtre yok)
+    adx_trend: 25       # ADX bunun üstündeyse trend var (yükselen/düşen), altı ya da eşiti yatay
+    vol_mult: 1.2       # sinyal mumunda hacim ≥ son 20 mum ortalamasının bu katı
+    min_rr: 1.5         # yatay alımda en az risk/ödül (üst banda uzaklık / 1,5 ATR)
+    short: true         # düşen piyasada açığa satış sinyalleri
   trend_wt:             # 200G üstü ve 50G > 200G iken WT1, WT2'yi yukarı keser
     wt_max: -20         # kesişim anında WT1 bunun altında olmalı (geri çekilme)
   breakout:             # kapanış son 'lookback' barın en yükseği

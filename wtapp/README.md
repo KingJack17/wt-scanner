@@ -108,14 +108,17 @@ WT dipten dönüş stratejisi geçmiş testte en iyi, endeks 200 günlük ortala
 
 Uygulamada **Sinyaller** sekmesinin üstündeki seçiciden strateji değiştirilir. Bu listeler her akşamki tam taramada sunucuda hesaplanır (cihazdaki kırılım ayarları etkilemez). **Performans** sekmesinin başındaki **Strateji karşılaştırması** tablosu, her stratejinin endeks 200G üstünde ve altındayken rastgele alıma göre farkını gösterir. ✓ işareti, sonucun dönemin iki yarısında da pozitif olduğu anlamına gelir. Birden fazla strateji deneyip en iyisini seçmek geçmiş sonucu olduğundan iyi gösterir; bu yüzden tek bir sayıya değil, iki yarıda da tutarlı olup olmadığına bak. Parametreler `config.yaml` → `strategies`.
 
-## Supertrend taraması — ayrı sekme
-Kendi modülü (`regime.py`, ad geriye uyumluluk için korunuyor) ve uygulamada kendi sekmesi (**Supertrend**) var:
-- **Bugünkü sinyaller:** son 3 işlem gününde günlük Supertrend'i (ATR 10, çarpan 3) aşağıdan yukarı dönen hisseler. Kartta ADX yazar; 20'nin altıysa "trend zayıf" uyarısı çıkar.
-- **Hisse durumları:** her hisse Supertrend yukarı (yeşil), aşağı (kırmızı) ya da yatay (gri, ADX < 20). Kaç gündür bu yönde olduğu, son dönüşten beri fiyat değişimi, çizgiye uzaklık ve ADX. Arama bütün durumlarda yapılır; satıra dokununca grafik açılır.
-- **Grafik:** arka plan aynı renklerle boyanır (yeşil / kırmızı / gri); altında durumun ne zamandan beri sürdüğü yazar.
-- **Geçmiş test:** alım Supertrend yukarı döndüğünde, satış aşağı döndüğünde (ertesi açılış) ya da işlem testinin ATR stoplarında.
+## Rejim stratejisi (ADX + EMA) — ayrı sekme
+Kendi modülü (`regime.py`) ve uygulamada kendi sekmesi (**Rejim**) var. Kararlar günlük kapanışa göre; her sinyalde hacim son 20 mum ortalamasının en az %20 üstünde olmalı; stop ve hedefler ATR(14) ile.
 
-Ayarlar `config.yaml` → `strategies.regime` (`st_atr`, `st_mult`, `flat_adx`, `min_adx`).
+| Rejim | Koşul | Giriş | Çıkış | Stop |
+|---|---|---|---|---|
+| Yükselen | ADX > 25, fiyat > EMA50, EMA20 > EMA50 | EMA20'ye geri çekilme, RSI 40–65'ten yukarı dönüş, hacimli yeşil mum | 3,5 ATR hedef ya da EMA20 altında 2 kapanış | 2 ATR altı |
+| Düşen | ADX > 25, fiyat < EMA50, EMA20 < EMA50 | Alım yok. EMA20 direncinden hacimli kırmızı mumla red, RSI 35–60'tan aşağı → açığa satış | 3 ATR aşağı hedef ya da EMA20 üstünde kapanış | 2 ATR üstü |
+| Yatay | ADX ≤ 25 | Alt Bollinger (20, 2) teması, RSI 35 altından yukarı dönüş, hacim; risk/ödül ≥ 1,5 | Üst Bollinger ya da RSI > 68 | 1,5 ATR altı |
+| Geçiş | ADX > 25 ama EMA'lar uyumsuz | İşlem yok | | |
+
+Sekmede: bugünkü sinyaller (alım ve açığa satış), her hissenin durumu (arama bütün durumlarda, satıra dokununca grafik; grafik arka planı yeşil/kırmızı/gri/renksiz) ve geçmiş test (alım+short, sadece alım, kural bazında sonuçlar). Ayarlar `config.yaml` → `strategies.regime`.
 
 ## Risk haberleri (opsiyonel, ayrı workflow)
 İzleme listendeki ve sinyal veren sembollerin haberlerini 30 dakikada bir tarar (hafta içi NY 06:00–19:00 arası, hafta sonu 4 saatte bir). Önemli olanları Telegram'a gönderir, uygulamada da kartlarda 📰 etiketi, İzleme sekmesinin başında liste ve grafik ekranında haber olarak gösterir. **Al-sat sinyali üretmez.** Amaç hisse ihracı, yönetim değişikliği, tahmin düşürme, soruşturma, iflas riski gibi gelişmeleri kaçırmamak.
@@ -186,7 +189,7 @@ python tools/build_preview.py         # demo verisiyle tek dosyalık preview.htm
 | `scan.py` | Aşama 1 + Aşama 2 + çıktı |
 | `context.py` | Trend (50/200), ATR, zirveden uzaklık, piyasa durumu |
 | `perf.py` | Sinyal performansı (geçmiş test) ve yükseliş piyasası stratejileri |
-| `regime.py` | Supertrend taraması: hisse bazında yukarı / aşağı / yatay, giriş ve çıkış kuralları |
+| `regime.py` | Rejim stratejisi (ADX + EMA): yükselen / düşen / yatay / geçiş, giriş, stop ve çıkış kuralları |
 | `sim.py` | İşlem testi: stop ve çıkışlarla gerçek işlem, portföy ve endeksle karşılaştırma |
 | `macro.py` | Piyasalar arası analiz (korelasyonlar, etkenler, hisse duyarlılıkları) |
 | `sectors.py` | Sektör endeksi / ETF ve sektör liderleriyle korelasyon (hisse ve kripto) |
